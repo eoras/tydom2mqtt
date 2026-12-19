@@ -1,4 +1,5 @@
 import asyncio
+import logging
 import ssl
 
 import pytest
@@ -175,3 +176,39 @@ def test_empty_json_is_ignored_without_warning(payload, caplog):
     )
     asyncio.run(handler.parse_response(payload))
     assert "Unknown message type" not in caplog.text
+
+
+# --- commands while the session is down -------------------------------------
+
+
+class ClosedConnection(FakeConnection):
+    async def send(self, data):
+        raise websockets.ConnectionClosed(None, None)
+
+
+def test_command_while_reconnecting_is_dropped_with_a_warning(caplog):
+    client = make_client()
+    client.connection = None
+    result = asyncio.run(client.put_devices_data("1", "1", "position", "50"))
+    assert result == 0
+    assert "not connected" in caplog.text
+    assert "command position for device 1 not sent" in caplog.text
+
+
+def test_command_on_a_closed_connection_is_dropped_with_a_warning(caplog):
+    client = make_client()
+    client.connection = ClosedConnection()
+    assert asyncio.run(client.send_bytes(b"x", "test request")) is False
+    assert "connection closed: test request not sent" in caplog.text
+
+
+def test_alarm_pin_never_reaches_the_logs(caplog):
+    caplog.set_level(logging.DEBUG)
+    client = make_client()
+    client.alarm_pin = "246813"
+    client.connection = FakeConnection()
+    asyncio.run(client.put_alarm_cdata("1", "1", value="ON"))
+    client.connection = None
+    asyncio.run(client.put_alarm_cdata("1", "1", value="ON"))
+    assert client.connection is None
+    assert "246813" not in caplog.text

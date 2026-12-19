@@ -1,5 +1,19 @@
 # Changelog
 
+#4.1.2
+- :fire: The Docker healthcheck now reads `HEALTH_ENABLED` and `HEALTH_PORT`
+  from the Home Assistant add-on options too, not only from environment
+  variables. With the health server disabled it reports healthy instead of
+  leaving the container permanently "unhealthy" (add-on stuck in `startup`,
+  and a watchdog restarting it in a loop)
+- :fire: Keep retrying the MQTT broker at startup (5 s up to 1 min). A
+  broker not ready yet, typically while Home Assistant starts, used to leave
+  the bridge running without MQTT for good
+- :fire: A command sent while the Tydom session is being re-established is
+  dropped with a clear warning instead of failing with an unrelated error
+- :lock: The alarm PIN is no longer written to the log when sending an alarm
+  command fails
+
 #4.1.1
 - :star: `TYDOM_PASSWORD` is back as an optional fallback, for hubs whose
   button never opens the pairing window (seen on a Tywell Pro, December 2026

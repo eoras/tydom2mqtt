@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 import socket
@@ -21,6 +22,10 @@ logger = logging.getLogger(__name__)
 
 tydom_topic = "+/tydom/#"
 refresh_topic = "homeassistant/requests/tydom/refresh"
+
+# Delay between attempts to reach the broker at startup, doubled each time.
+MQTT_RECONNECT_DELAY_MIN = 5
+MQTT_RECONNECT_DELAY_MAX = 60
 
 
 class MqttClient:
@@ -49,7 +54,15 @@ class MqttClient:
         self.health_state = HealthState()
 
     async def connect(self):
-        try:
+        """Connect to the broker, retrying until it succeeds.
+
+        Once connected, gmqtt reconnects on its own after a drop. A failed
+        *first* attempt, though, used to be logged and given up on, leaving
+        the process running with no MQTT at all, typically when the broker
+        was not ready yet while Home Assistant was starting.
+        """
+        delay = MQTT_RECONNECT_DELAY_MIN
+        while True:
             logger.info(
                 "Connecting to mqtt broker (host=%s, port=%s, user=%s, ssl=%s)",
                 self.broker_host,
@@ -57,18 +70,29 @@ class MqttClient:
                 self.user,
                 self.ssl,
             )
-            address = socket.gethostname() + str(datetime.fromtimestamp(time.time()))
-            client = MQTTClient(address)
-            client.on_connect = self.on_connect
-            client.on_message = self.on_message
-            client.on_disconnect = self.on_disconnect
-            client.set_auth_credentials(self.user, self.password)
-            await client.connect(self.broker_host, self.port, self.ssl)
+            try:
+                client = await self.open_client()
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.warning("MQTT connection error (%s), retrying in %ss", e, delay)
+                await asyncio.sleep(delay)
+                delay = min(delay * 2, MQTT_RECONNECT_DELAY_MAX)
+                continue
+
             logger.info("Connected to mqtt broker")
             self.mqtt_client = client
             return self.mqtt_client
-        except Exception as e:
-            logger.warning("MQTT connection error : %s", e)
+
+    async def open_client(self):
+        address = socket.gethostname() + str(datetime.fromtimestamp(time.time()))
+        client = MQTTClient(address)
+        client.on_connect = self.on_connect
+        client.on_message = self.on_message
+        client.on_disconnect = self.on_disconnect
+        client.set_auth_credentials(self.user, self.password)
+        await client.connect(self.broker_host, self.port, self.ssl)
+        return client
 
     def on_connect(self, client, flags, rc, properties):
         try:

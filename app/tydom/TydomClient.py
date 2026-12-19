@@ -510,6 +510,24 @@ class TydomClient:
     async def notify_alive(self, msg="OK"):
         pass
 
+    async def send_bytes(self, a_bytes, what):
+        """Send a request to Tydom; return False when it could not be sent.
+
+        Home Assistant can send a command at any time, including while the
+        session is being re-established: say so plainly and drop it, instead
+        of failing on a missing or closed connection with an unrelated error.
+        """
+        connection = self.connection
+        if connection is None:
+            logger.warning("Tydom is not connected (reconnecting?): %s not sent", what)
+            return False
+        try:
+            await connection.send(a_bytes)
+        except websockets.ConnectionClosed:
+            logger.warning("Tydom connection closed: %s not sent", what)
+            return False
+        return True
+
     def add_poll_device_url(self, url):
         self.poll_device_urls.append(url)
 
@@ -529,12 +547,7 @@ class TydomClient:
             msg if "pwd" not in msg else "***",
         )
 
-        if self.connection is not None:
-            await self.connection.send(a_bytes)
-        else:
-            logger.warning(
-                "Cannot send message to Tydom because no connection has been established yet"
-            )
+        await self.send_bytes(a_bytes, f"{method} {msg.split('?')[0]}")
 
     # Give order (name + value) to endpoint
     async def put_devices_data(self, device_id, endpoint_id, name, value):
@@ -552,7 +565,7 @@ class TydomClient:
         )
         a_bytes = bytes(str_request, "ascii")
         logger.debug("Sending message to tydom (%s %s)", "PUT devices data", body)
-        await self.connection.send(a_bytes)
+        await self.send_bytes(a_bytes, f"command {name} for device {device_id}")
         return 0
 
     async def put_areas_data(self, area_id, data):
@@ -570,7 +583,7 @@ class TydomClient:
         )
         a_bytes = bytes(str_request, "ascii")
         logger.debug("Sending message to tydom (%s %s)", "PUT areas data", body)
-        await self.connection.send(a_bytes)
+        await self.send_bytes(a_bytes, f"command for area {area_id}")
         return 0
 
     async def put_home_hvac_mode(self, mode):
@@ -592,7 +605,7 @@ class TydomClient:
         )
         a_bytes = bytes(str_request, "ascii")
         logger.debug("Sending message to tydom (%s %s)", "PUT home hvac data", body)
-        await self.connection.send(a_bytes)
+        await self.send_bytes(a_bytes, f"HVAC mode {mode}")
         return 0
 
     async def put_alarm_cdata(self, device_id, alarm_id=None, value=None, zone_id=None):
@@ -649,14 +662,14 @@ class TydomClient:
             )
 
             a_bytes = bytes(str_request, "ascii")
-            logger.debug("Sending message to tydom (%s %s) PUT cdata", body)
+            # The body carries the alarm PIN: never log it.
+            logger.debug("Sending message to tydom (PUT cdata %s)", cmd)
 
             try:
-                await self.connection.send(a_bytes)
+                await self.send_bytes(a_bytes, f"alarm command {cmd}")
                 return 0
             except BaseException:
                 logger.error("put_alarm_cdata ERROR !", exc_info=True)
-                logger.error(a_bytes)
         except BaseException:
             logger.error("put_alarm_cdata ERROR !", exc_info=True)
 
@@ -745,7 +758,7 @@ class TydomClient:
             + f"GET /devices/{device_id}/endpoints/{device_id}/data HTTP/1.1\r\nContent-Length: 0\r\nContent-Type: application/json; charset=UTF-8\r\nTransac-Id: 0\r\n\r\n"
         )
         a_bytes = bytes(str_request, "ascii")
-        await self.connection.send(a_bytes)
+        await self.send_bytes(a_bytes, f"data request for device {device_id}")
 
     async def get_area_data(self, id):
         device_id = str(id)
@@ -754,7 +767,7 @@ class TydomClient:
             + f"GET /areas/{device_id}/data HTTP/1.1\r\nContent-Length: 0\r\nContent-Type: application/json; charset=UTF-8\r\nTransac-Id: 0\r\n\r\n"
         )
         a_bytes = bytes(str_request, "ascii")
-        await self.connection.send(a_bytes)
+        await self.send_bytes(a_bytes, f"data request for area {device_id}")
 
     async def get_poll_device_data(self, url):
         logger.debug("get_poll_device_data : %s", url)

@@ -1,6 +1,17 @@
 # Changelog
 
 #4.1.2
+- :star: Home Assistant add-on: the MQTT broker is read from the Supervisor
+  (`services: mqtt`), so the Mosquitto broker app works with no MQTT option
+  to fill in. `MQTT_HOST` set in the options still takes precedence
+- :star: Home Assistant add-on: `watchdog` URL on `/health`, so the
+  Watchdog also restarts a stuck bridge; health is always on there
+  (`HEALTH_ENABLED` / `HEALTH_PORT` options removed)
+- :fire: `/health` now tolerates a Tydom or MQTT disconnection for 5 minutes
+  (and the first 5 minutes after start, covering the button pairing) before
+  reporting unhealthy: both reconnect on their own, a watchdog restart in
+  the meantime only got in the way
+- Docker image carries the `io.hass.type` and `io.hass.version` labels
 - :fire: The Docker healthcheck now reads `HEALTH_ENABLED` and `HEALTH_PORT`
   from the Home Assistant add-on options too, not only from environment
   variables. With the health server disabled it reports healthy instead of
@@ -13,6 +24,15 @@
   dropped with a clear warning instead of failing with an unrelated error
 - :lock: The alarm PIN is no longer written to the log when sending an alarm
   command fails
+- :lock: The gateway password fetched from Delta Dore is no longer written to
+  the log in DEBUG mode
+- :fire: Numeric settings read from environment variables (`MQTT_PORT`, alarm
+  zones, thermostat temperatures, ...) are now integers, not strings; an empty
+  value falls back to the default
+- :fire: Errors while parsing Tydom messages or updating sensors are logged
+  with their traceback, and no longer swallow task cancellation
+- Code cleanup: the whole code base passes Ruff's default rule set, now
+  enforced in CI (module names excepted, kept for upstream compatibility)
 
 #4.1.1
 - :star: `TYDOM_PASSWORD` is back as an optional fallback, for hubs whose

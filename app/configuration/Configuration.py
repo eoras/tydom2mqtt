@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import sys
+import urllib.request
 from dataclasses import dataclass
 
 from configuration.PasswordStore import PasswordStore
@@ -17,6 +18,9 @@ MQTT_PASSWORD = "MQTT_PASSWORD"
 MQTT_PORT = "MQTT_PORT"
 MQTT_SSL = "MQTT_SSL"
 MQTT_USER = "MQTT_USER"
+# Set by the Home Assistant Supervisor in every app container.
+SUPERVISOR_TOKEN = "SUPERVISOR_TOKEN"
+SUPERVISOR_MQTT_SERVICE_URL = "http://supervisor/services/mqtt"
 TYDOM_ALARM_HOME_ZONE = "TYDOM_ALARM_HOME_ZONE"
 TYDOM_ALARM_NIGHT_ZONE = "TYDOM_ALARM_NIGHT_ZONE"
 TYDOM_ALARM_PIN = "TYDOM_ALARM_PIN"
@@ -63,6 +67,10 @@ class Configuration:
         self.mqtt_port = self._env_int(MQTT_PORT, 1883)
         self.mqtt_ssl = self._parse_bool(MQTT_SSL, os.getenv(MQTT_SSL, "false"), False)
         self.mqtt_user = os.getenv(MQTT_USER, None)
+        # True once MQTT_HOST is set in the app options: the user's broker
+        # then wins over the one Home Assistant provides.
+        self.mqtt_host_from_options = False
+        self.supervisor_token = os.getenv(SUPERVISOR_TOKEN)
         self.tydom_alarm_home_zone = self._env_int(TYDOM_ALARM_HOME_ZONE, 1)
         self.tydom_alarm_night_zone = self._env_int(TYDOM_ALARM_NIGHT_ZONE, 2)
         self.tydom_alarm_pin = os.getenv(TYDOM_ALARM_PIN, None)
@@ -95,6 +103,7 @@ class Configuration:
     def load():
         configuration = Configuration()
         configuration.override_configuration_for_hassio()
+        configuration.use_supervisor_mqtt_service()
         configuration.override_configuration_with_deltadore()
         configuration.resolve_local_password()
         configuration.validate()
@@ -195,6 +204,7 @@ class Configuration:
 
                     if MQTT_HOST in data and data[MQTT_HOST] != "":
                         self.mqtt_host = data[MQTT_HOST]
+                        self.mqtt_host_from_options = True
 
                     if MQTT_USER in data and data[MQTT_USER] != "":
                         self.mqtt_user = data[MQTT_USER]
@@ -223,6 +233,43 @@ class Configuration:
 
         except FileNotFoundError:
             logger.debug("Hassio environment not detected")
+
+    def use_supervisor_mqtt_service(self):
+        """Use the MQTT broker Home Assistant provides (``services: mqtt``).
+
+        Inside Home Assistant the Supervisor hands out the broker's address
+        and credentials (Mosquitto app), so nothing has to be typed in. A
+        broker set by hand in the app options (MQTT_HOST) always wins.
+        """
+        if not self.supervisor_token or self.mqtt_host_from_options:
+            return
+
+        request = urllib.request.Request(
+            SUPERVISOR_MQTT_SERVICE_URL,
+            headers={"X-Supervisor-Token": self.supervisor_token},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=10) as response:
+                service = json.load(response)["data"]
+            host = service["host"]
+            port = int(service["port"])
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            # 400 "Service not enabled": no MQTT broker app is installed.
+            logger.warning(
+                "No MQTT broker provided by Home Assistant (%s): install the "
+                "Mosquitto broker app, or set MQTT_HOST in the options",
+                e,
+            )
+            return
+
+        self.mqtt_host = host
+        self.mqtt_port = port
+        self.mqtt_user = service.get("username") or None
+        self.mqtt_password = service.get("password") or None
+        self.mqtt_ssl = bool(service.get("ssl", False))
+        logger.info(
+            "Using the MQTT broker provided by Home Assistant (%s:%s)", host, port
+        )
 
     def override_configuration_with_deltadore(self):
         if self.deltadore_login is None or self.deltadore_login == "":
@@ -272,6 +319,9 @@ class Configuration:
         )
         configuration_to_print.tydom_alarm_pin = Configuration.mask_value(
             configuration_to_print.tydom_alarm_pin
+        )
+        configuration_to_print.supervisor_token = Configuration.mask_value(
+            configuration_to_print.supervisor_token
         )
 
         logger.info("Validating configuration (%s", configuration_to_print.to_json())

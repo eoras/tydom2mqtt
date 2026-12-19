@@ -4,6 +4,13 @@ from typing import Optional, Self
 
 logger = logging.getLogger(__name__)
 
+# How long Tydom or MQTT may stay disconnected before the app reports itself
+# unhealthy. Both reconnect on their own (Tydom backs off up to 120 s), and
+# the Home Assistant watchdog restarts an unhealthy app: without this grace
+# a short hub or broker outage, or the button pairing at first start (up to
+# 180 s), would trigger pointless restarts.
+DISCONNECT_GRACE_PERIOD = 300
+
 
 class HealthState:
     """Singleton class tracking connection states and task health."""
@@ -24,6 +31,10 @@ class HealthState:
         self.start_time: float = time.time()
         self.mqtt_connected: bool = False
         self.tydom_connected: bool = False
+        # When each connection was last lost (start time until first up).
+        self.mqtt_down_since: float = self.start_time
+        self.tydom_down_since: float = self.start_time
+        self.disconnect_grace_period: int = DISCONNECT_GRACE_PERIOD
         self.last_tydom_message_time: float | None = None
         self.tasks_heartbeat: dict[str, float] = {}
 
@@ -46,11 +57,15 @@ class HealthState:
 
     def update_mqtt_status(self, connected: bool) -> None:
         """Update MQTT connection status."""
+        if self.mqtt_connected and not connected:
+            self.mqtt_down_since = time.time()
         self.mqtt_connected = connected
         logger.debug("Health: MQTT connected=%s", connected)
 
     def update_tydom_status(self, connected: bool) -> None:
         """Update Tydom WebSocket connection status."""
+        if self.tydom_connected and not connected:
+            self.tydom_down_since = time.time()
         self.tydom_connected = connected
         if connected:
             self.last_tydom_message_time = time.time()
@@ -69,13 +84,18 @@ class HealthState:
         """Check if the application is healthy."""
         now = time.time()
 
-        # Check MQTT connection
-        if not self.mqtt_connected:
+        # Check the connections, allowing time to reconnect
+        if (
+            not self.mqtt_connected
+            and now - self.mqtt_down_since > self.disconnect_grace_period
+        ):
             logger.debug("Health: Unhealthy - MQTT not connected")
             return False
 
-        # Check Tydom connection
-        if not self.tydom_connected:
+        if (
+            not self.tydom_connected
+            and now - self.tydom_down_since > self.disconnect_grace_period
+        ):
             logger.debug("Health: Unhealthy - Tydom not connected")
             return False
 

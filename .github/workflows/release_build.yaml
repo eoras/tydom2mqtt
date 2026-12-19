@@ -42,6 +42,11 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=semver,pattern={{major}}
+          # Home Assistant app labels. io.hass.arch is left out: one build
+          # covers every platform, and the Supervisor only reads it if set.
+          labels: |
+            io.hass.type=app
+            io.hass.version={{version}}
       - name: 🐳 Build and push
         uses: docker/build-push-action@v6
         id: push

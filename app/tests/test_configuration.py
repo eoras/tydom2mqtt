@@ -1,5 +1,7 @@
+import io
 import json
 import logging
+import urllib.request
 from unittest.mock import mock_open
 
 import pytest
@@ -16,6 +18,7 @@ def _clean_env(monkeypatch):
     monkeypatch.delenv("MQTT_PORT", raising=False)
     monkeypatch.delenv("TYDOM_ALARM_HOME_ZONE", raising=False)
     monkeypatch.delenv("THERMOSTAT_HEAT_MODE_TEMP_DEFAULT", raising=False)
+    monkeypatch.delenv("SUPERVISOR_TOKEN", raising=False)
 
 
 # Regression guard for the gmqtt `'str' object has no attribute 'wrap_bio'`
@@ -148,3 +151,87 @@ def test_invalid_numeric_env_setting_exits(monkeypatch):
     monkeypatch.setenv("MQTT_PORT", "abc")
     with pytest.raises(SystemExit):
         Configuration()
+
+
+# --- MQTT broker provided by Home Assistant (services: mqtt:need) ---
+
+
+def _fake_supervisor(monkeypatch, payload=None, error=None):
+    seen = {}
+
+    def fake_urlopen(request, timeout):
+        seen["url"] = request.full_url
+        seen["token"] = request.get_header("X-supervisor-token")
+        if error is not None:
+            raise error
+        return io.BytesIO(json.dumps({"result": "ok", "data": payload}).encode())
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    return seen
+
+
+MOSQUITTO = {
+    "host": "core-mosquitto",
+    "port": 1883,
+    "ssl": False,
+    "protocol": "3.1.1",
+    "username": "addons",
+    "password": "s3cret",
+}
+
+
+def test_supervisor_mqtt_service_is_used(monkeypatch):
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "tok")
+    seen = _fake_supervisor(monkeypatch, MOSQUITTO)
+    cfg = Configuration()
+    cfg.use_supervisor_mqtt_service()
+    assert seen == {"url": "http://supervisor/services/mqtt", "token": "tok"}
+    assert (cfg.mqtt_host, cfg.mqtt_port) == ("core-mosquitto", 1883)
+    assert (cfg.mqtt_user, cfg.mqtt_password, cfg.mqtt_ssl) == (
+        "addons",
+        "s3cret",
+        False,
+    )
+
+
+def test_supervisor_mqtt_service_skipped_outside_home_assistant(monkeypatch):
+    seen = _fake_supervisor(monkeypatch, MOSQUITTO)
+    cfg = Configuration()
+    cfg.use_supervisor_mqtt_service()
+    assert seen == {}
+    assert cfg.mqtt_host == "localhost"
+
+
+def test_mqtt_host_in_options_wins_over_supervisor(monkeypatch):
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "tok")
+    seen = _fake_supervisor(monkeypatch, MOSQUITTO)
+    payload = json.dumps({"MQTT_HOST": "192.168.1.5", "MQTT_USER": "me"})
+    monkeypatch.setattr("builtins.open", mock_open(read_data=payload))
+    cfg = Configuration()
+    cfg.override_configuration_for_hassio()
+    cfg.use_supervisor_mqtt_service()
+    assert seen == {}
+    assert (cfg.mqtt_host, cfg.mqtt_user) == ("192.168.1.5", "me")
+
+
+def test_supervisor_mqtt_service_unavailable_keeps_defaults(monkeypatch, caplog):
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "tok")
+    _fake_supervisor(monkeypatch, error=OSError("HTTP Error 400"))
+    cfg = Configuration()
+    with caplog.at_level(logging.WARNING):
+        cfg.use_supervisor_mqtt_service()
+    assert cfg.mqtt_host == "localhost"
+    assert "Mosquitto" in caplog.text
+
+
+def test_supervisor_token_and_mqtt_password_are_masked_in_logs(monkeypatch, caplog):
+    monkeypatch.setenv("SUPERVISOR_TOKEN", "supervisor-token-value")
+    monkeypatch.setenv("TYDOM_MAC", "001A25123456")
+    monkeypatch.setenv("TYDOM_PASSWORD", "x")
+    _fake_supervisor(monkeypatch, MOSQUITTO)
+    cfg = Configuration()
+    cfg.use_supervisor_mqtt_service()
+    with caplog.at_level(logging.INFO):
+        cfg.validate()
+    assert "supervisor-token-value" not in caplog.text
+    assert "s3cret" not in caplog.text

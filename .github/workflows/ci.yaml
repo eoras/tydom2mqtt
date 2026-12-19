@@ -27,12 +27,14 @@ jobs:
       - name: ✨ Ruff check formatting
         uses: astral-sh/ruff-action@v2
         with:
+          version: "0.17.8"
           src: "./app"
           args: "format --check"
 
       - name: ✨ Ruff lint
         uses: astral-sh/ruff-action@v2
         with:
+          version: "0.17.8"
           src: "./app"
           args: "check"
 

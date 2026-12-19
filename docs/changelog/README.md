@@ -1,5 +1,11 @@
 # Changelog
 
+#4.1.1
+- :star: `TYDOM_PASSWORD` is back as an optional fallback, for hubs whose
+  button never opens the pairing window (seen on a Tywell Pro, December 2026
+  firmware). When set it takes precedence over the stored password; when
+  empty, pairing with the button works as before
+
 #4.1.0
 - :fire: Keep local sessions alive: since the December 2026 firmware the hub
   closes a session after 60 s without an application request, so a

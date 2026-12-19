@@ -21,6 +21,7 @@ TYDOM_ALARM_NIGHT_ZONE = "TYDOM_ALARM_NIGHT_ZONE"
 TYDOM_ALARM_PIN = "TYDOM_ALARM_PIN"
 TYDOM_IP = "TYDOM_IP"
 TYDOM_MAC = "TYDOM_MAC"
+TYDOM_PASSWORD = "TYDOM_PASSWORD"
 TYDOM_POLLING_INTERVAL = "TYDOM_POLLING_INTERVAL"
 TYDOM_STATE_DIR = "TYDOM_STATE_DIR"
 TYDOM_PAIRING_TIMEOUT = "TYDOM_PAIRING_TIMEOUT"
@@ -66,9 +67,11 @@ class Configuration:
         self.tydom_alarm_pin = os.getenv(TYDOM_ALARM_PIN, None)
         self.tydom_ip = os.getenv(TYDOM_IP, "mediation.tydom.com")
         self.tydom_mac = os.getenv(TYDOM_MAC, None)
-        # Never configured directly: local mode pairs with the hub, remote
-        # mode gets it from the Delta Dore cloud.
-        self.tydom_password = None
+        # Optional. Local mode normally pairs with the hub's button and remote
+        # mode asks the Delta Dore cloud, but some hubs (e.g. Tywell Pro on
+        # the December 2026 firmware) never open their pairing window: the
+        # local password then has to be given by hand.
+        self.tydom_password = os.getenv(TYDOM_PASSWORD, None)
         self.tydom_polling_interval = os.getenv(TYDOM_POLLING_INTERVAL, 300)
         self.tydom_state_dir = os.getenv(TYDOM_STATE_DIR, "/data")
         self.tydom_pairing_timeout = os.getenv(TYDOM_PAIRING_TIMEOUT, 180)
@@ -102,10 +105,15 @@ class Configuration:
     def resolve_local_password(self):
         """Reuse the local password kept from a previous pairing, if any.
 
-        When nothing is stored the password stays empty and the client pairs
-        with the hub at startup, which is the only way to obtain it.
+        A password set in TYDOM_PASSWORD always wins over the stored one.
+        When neither exists the password stays empty and the client pairs
+        with the hub's button at startup.
         """
         if not self.is_local_mode():
+            return
+
+        if self.tydom_password:
+            logger.info("Using the Tydom local password from TYDOM_PASSWORD")
             return
 
         stored = self.password_store.read()
@@ -131,6 +139,9 @@ class Configuration:
 
                     if TYDOM_IP in data and data[TYDOM_IP] != "":
                         self.tydom_ip = data[TYDOM_IP]
+
+                    if TYDOM_PASSWORD in data and data[TYDOM_PASSWORD] != "":
+                        self.tydom_password = data[TYDOM_PASSWORD]
 
                     if (
                         TYDOM_POLLING_INTERVAL in data
@@ -274,7 +285,9 @@ class Configuration:
                 # pressed, so this is a normal first-run state, not an error.
                 logger.info(
                     "No stored password yet; will pair with the local hub at "
-                    "startup (its button will have to be pressed once)"
+                    "startup (its button will have to be pressed once). If "
+                    "the button does not work on your hub, set "
+                    "TYDOM_PASSWORD to its local password instead."
                 )
             else:
                 logger.error(

@@ -12,6 +12,7 @@ def _clean_env(monkeypatch):
     # Keep boolean settings under test isolated from the ambient environment.
     monkeypatch.delenv("MQTT_SSL", raising=False)
     monkeypatch.delenv("HEALTH_ENABLED", raising=False)
+    monkeypatch.delenv("TYDOM_PASSWORD", raising=False)
 
 
 # Regression guard for the gmqtt `'str' object has no attribute 'wrap_bio'`
@@ -77,3 +78,49 @@ def test_hassio_mqtt_ssl_parsed_to_bool(monkeypatch, ssl_value, expected):
     monkeypatch.setattr("builtins.open", mock_open(read_data=payload))
     cfg.override_configuration_for_hassio()
     assert cfg.mqtt_ssl is expected
+
+
+# TYDOM_PASSWORD is the fallback for hubs whose button never opens a pairing
+# window (seen on a Tywell Pro, December 2026 firmware).
+def make_local(monkeypatch, tmp_path, env_password=None):
+    monkeypatch.setenv("TYDOM_STATE_DIR", str(tmp_path))
+    monkeypatch.setenv("TYDOM_IP", "192.168.1.20")
+    if env_password is not None:
+        monkeypatch.setenv("TYDOM_PASSWORD", env_password)
+    return Configuration()
+
+
+def test_tydom_password_env_wins_over_stored(monkeypatch, tmp_path):
+    configuration = make_local(monkeypatch, tmp_path, env_password="typed")
+    configuration.password_store.write("stored")
+    configuration.resolve_local_password()
+    assert configuration.tydom_password == "typed"
+
+
+def test_stored_password_used_when_tydom_password_unset(monkeypatch, tmp_path):
+    configuration = make_local(monkeypatch, tmp_path)
+    configuration.password_store.write("stored")
+    configuration.resolve_local_password()
+    assert configuration.tydom_password == "stored"
+
+
+def test_no_password_leaves_pairing_to_the_button(monkeypatch, tmp_path):
+    configuration = make_local(monkeypatch, tmp_path)
+    configuration.resolve_local_password()
+    assert not configuration.tydom_password
+
+
+def test_hassio_tydom_password_option(monkeypatch, tmp_path):
+    configuration = make_local(monkeypatch, tmp_path)
+    payload = json.dumps({"TYDOM_PASSWORD": "typed"})
+    monkeypatch.setattr("builtins.open", mock_open(read_data=payload))
+    configuration.override_configuration_for_hassio()
+    assert configuration.tydom_password == "typed"
+
+
+def test_hassio_empty_tydom_password_is_ignored(monkeypatch, tmp_path):
+    configuration = make_local(monkeypatch, tmp_path)
+    payload = json.dumps({"TYDOM_PASSWORD": ""})
+    monkeypatch.setattr("builtins.open", mock_open(read_data=payload))
+    configuration.override_configuration_for_hassio()
+    assert not configuration.tydom_password

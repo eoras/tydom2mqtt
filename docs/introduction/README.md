@@ -15,7 +15,7 @@ version: '3'
 
 services:
   tydom2mqtt:
-    image: koleos6/tydom2mqtt
+    image: ghcr.io/eoras/tydom2mqtt
     container_name: tydom2mqtt
     environment:
       - TYDOM_MAC=001A25XXXXXX
@@ -29,7 +29,7 @@ docker run -d --name tydom2mqtt \
   -e TYDOM_MAC="001A25XXXXXX" \
   -e TYDOM_IP="192.168.1.33" \
   -v "$(pwd)/tydom-data:/data" \  
-  koleos6/tydom2mqtt
+  ghcr.io/eoras/tydom2mqtt
 ```
 <!-- tabs:end -->
 
@@ -39,12 +39,12 @@ docker run -d --name tydom2mqtt \
 So maybe take a look at the [Hass.io add-on version](/hass/)!
 ## Contact & Support
 
-- Create a [GitHub issue](https://github.com/koleos6/tydom2mqtt/issues) for bug reports, feature requests, or questions
-- Add a ⭐️ [star on GitHub](https://github.com/koleos6/tydom2mqtt) to support the project!
+- Create a [GitHub issue](https://github.com/eoras/tydom2mqtt/issues) for bug reports, feature requests, or questions
+- Add a ⭐️ [star on GitHub](https://github.com/eoras/tydom2mqtt) to support the project!
 
 ## License
 
-This project is licensed under the [MIT license](https://github.com/koleos6/tydom2mqtt/blob/master/LICENSE).
+This project is licensed under the [MIT license](https://github.com/eoras/tydom2mqtt/blob/master/LICENSE).
 
 <!-- GitHub Buttons -->
 <script async defer src="https://buttons.github.io/buttons.js"></script>

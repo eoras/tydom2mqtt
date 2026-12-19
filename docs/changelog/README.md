@@ -1,5 +1,20 @@
 # Changelog
 
+#4.1.0
+- :fire: Keep local sessions alive: since the December 2026 firmware the hub
+  closes a session after 60 s without an application request, so a
+  `GET /ping` is now sent every 30 s in local mode
+- :fire: Reconnect after any connection failure, with a growing delay (5 s up
+  to 2 min). A TLS error on reconnection (`SSLEOFError`) used to kill the
+  listening task silently: the process kept running but nothing reached Home
+  Assistant any more
+- :fire: The periodic refresh no longer stops for good after its first error
+- :fire: The HTTP 401 handling (automatic re-pairing) works again with
+  websockets >= 14
+- :fire: The challenge request no longer blocks the event loop, and times out
+- Empty `[]` answers from the hub are no longer logged as unknown messages
+- Images are published on `ghcr.io/eoras/tydom2mqtt`
+
 #4.0.0
 - :boom: **Breaking**: `TYDOM_PASSWORD` is removed. In local mode the hub is
   paired at startup instead: press its button once when the logs ask for it,

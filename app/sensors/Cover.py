@@ -1,5 +1,6 @@
 import json
 import logging
+
 from .Sensor import Sensor
 
 logger = logging.getLogger(__name__)
@@ -70,9 +71,8 @@ class Cover:
 
         try:
             await self.update_sensors()
-        except Exception as e:
-            logger.error("Cover sensors Error :")
-            logger.error(e)
+        except Exception:
+            logger.exception("Cover sensors Error")
 
         if self.mqtt is not None and "position" in self.attributes:
             self.mqtt.mqtt_client.publish(
@@ -95,12 +95,12 @@ class Cover:
         logger.info("Cover created / updated : %s %s", self.name, self.id)
 
     async def update_sensors(self):
-        for i, j in self.attributes.items():
+        for i in self.attributes:
             if (
-                not i == "device_type"
-                and not i == "id"
-                and not i == "device_id"
-                and not i == "endpoint_id"
+                i != "device_type"
+                and i != "id"
+                and i != "device_id"
+                and i != "endpoint_id"
             ):
                 new_sensor = Sensor(
                     elem_name=i,
@@ -111,19 +111,19 @@ class Cover:
 
     async def put_position(tydom_client, device_id, cover_id, position):
         logger.info("%s %s %s", cover_id, "position", position)
-        if not (position == ""):
+        if position != "":
             await tydom_client.put_devices_data(
                 device_id, cover_id, "position", position
             )
 
     async def put_tilt(tydom_client, device_id, cover_id, tilt):
         logger.info("%s %s %s", cover_id, "tilt", tilt)
-        if not (tilt == ""):
+        if tilt != "":
             await tydom_client.put_devices_data(device_id, cover_id, "slope", tilt)
 
     async def put_positionCmd(tydom_client, device_id, cover_id, positionCmd):
         logger.info("%s %s %s", cover_id, "positionCmd", positionCmd)
-        if not (positionCmd == ""):
+        if positionCmd != "":
             await tydom_client.put_devices_data(
                 device_id, cover_id, "positionCmd", positionCmd
             )

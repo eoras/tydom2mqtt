@@ -2,14 +2,15 @@
 import asyncio
 import logging.config
 import signal
+
 import websockets
 
 from configuration.Configuration import Configuration
-from mqtt.MqttClient import MqttClient
-from tydom.TydomClient import TydomClient, TydomConnectionError
-from tydom.MessageHandler import MessageHandler
-from health.HealthState import HealthState
 from health.HealthServer import HealthServer
+from health.HealthState import HealthState
+from mqtt.MqttClient import MqttClient
+from tydom.MessageHandler import MessageHandler
+from tydom.TydomClient import TydomClient, TydomConnectionError
 
 # Setup logger configuration
 logging.basicConfig(level="INFO", format="%(asctime)s - %(message)s")
@@ -64,7 +65,7 @@ async def read_tydom_messages():
                 tydom_client.connection.recv(),
                 timeout=tydom_client.polling_interval,
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             # No message within the window: the task is still alive and
             # listening. Refresh the heartbeat (liveness) without touching
             # the message-freshness clock, then keep waiting.
@@ -126,7 +127,7 @@ async def poll_device_tydom():
             health_state.update_task_heartbeat("poll_device_tydom")
         except asyncio.CancelledError:
             raise
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - this task must never die
             logger.warning("poll_device_tydom error : %s", e)
 
 
@@ -158,8 +159,8 @@ mqtt_client = MqttClient(
 
 
 async def shutdown(signal, loop):
-    logging.info("Received exit signal %s", signal.name)
-    logging.info("Cancelling running tasks")
+    logger.info("Received exit signal %s", signal.name)
+    logger.info("Cancelling running tasks")
 
     try:
         # Stop health server
@@ -173,9 +174,9 @@ async def shutdown(signal, loop):
         tasks = [t for t in asyncio.all_tasks() if t is not asyncio.current_task()]
         [task.cancel() for task in tasks]
         await asyncio.gather(*tasks)
-        logging.info("All running tasks cancelled")
-    except Exception as e:
-        logging.info("Some errors occurred when stopping tasks (%s)", e)
+        logger.info("All running tasks cancelled")
+    except Exception as e:  # noqa: BLE001 - shutting down regardless
+        logger.info("Some errors occurred when stopping tasks (%s)", e)
     finally:
         loop.stop()
 

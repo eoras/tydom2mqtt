@@ -1,5 +1,6 @@
 import json
 import logging
+
 from .Sensor import Sensor
 
 logger = logging.getLogger(__name__)
@@ -57,9 +58,8 @@ class Alarm:
         await self.setup()
         try:
             await self.update_sensors()
-        except Exception as e:
-            logger.error("Alarm sensors Error :")
-            logger.error(e)
+        except Exception:
+            logger.exception("Alarm sensors Error")
 
         self.state_topic = alarm_state_topic.format(
             id=self.id, state=self.current_state
@@ -79,12 +79,12 @@ class Alarm:
         )
 
     async def update_sensors(self):
-        for i, j in self.attributes.items():
+        for i in self.attributes:
             if (
-                not i == "device_type"
-                and not i == "id"
-                and not i == "device_id"
-                and not i == "endpoint_id"
+                i != "device_type"
+                and i != "id"
+                and i != "device_id"
+                and i != "endpoint_id"
             ):
                 new_sensor = Sensor(
                     elem_name=i,

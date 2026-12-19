@@ -215,7 +215,7 @@ class ShHvac:
     @staticmethod
     async def put_temperature(tydom_client, device_id, temperature):
         logger.info("put_temperature: %s to %s", device_id, temperature)
-        if not (temperature == ""):
+        if temperature != "":
             data = {
                 "localSetpoint": temperature,
                 "localSetpRemainingTimeStr": "UNTIL_SCHED",

@@ -29,13 +29,13 @@ class Sensor:
         self.parent_name = str(tydom_attributes_payload["name"])
         self.id = elem_name + "_tydom_" + str(tydom_attributes_payload["id"])
         self.name = elem_name
-        if "device_class" in tydom_attributes_payload.keys():
+        if "device_class" in tydom_attributes_payload:
             self.device_class = tydom_attributes_payload["device_class"]
 
-        if "state_class" in tydom_attributes_payload.keys():
+        if "state_class" in tydom_attributes_payload:
             self.state_class = tydom_attributes_payload["state_class"]
 
-        if "unit_of_measurement" in tydom_attributes_payload.keys():
+        if "unit_of_measurement" in tydom_attributes_payload:
             self.unit_of_measurement = tydom_attributes_payload["unit_of_measurement"]
         else:
             # Fallback for known sensor types that should have units
@@ -46,7 +46,7 @@ class Sensor:
 
         # Check if this should be a binary sensor (no units and boolean-like values)
         has_unit = (
-            "unit_of_measurement" in tydom_attributes_payload.keys()
+            "unit_of_measurement" in tydom_attributes_payload
             or self.unit_of_measurement is not None
         )
 

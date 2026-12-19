@@ -1,5 +1,6 @@
 import json
 import logging
+
 from .Sensor import Sensor
 
 logger = logging.getLogger(__name__)
@@ -24,8 +25,7 @@ class Garage:
         self.name = self.attributes["cover_name"]
         try:
             self.current_level = self.attributes["level"]
-        except Exception as e:
-            logger.error(e)
+        except KeyError:
             self.current_level = None
 
         self.set_level = set_level
@@ -71,9 +71,8 @@ class Garage:
 
         try:
             await self.update_sensors()
-        except Exception as e:
-            logger.error("GarageDoor Horizontal sensors Error :")
-            logger.error(e)
+        except Exception:
+            logger.exception("GarageDoor Horizontal sensors Error")
 
         self.level_topic = cover_state_topic.format(
             id=self.id, current_level=self.current_level
@@ -104,12 +103,12 @@ class Garage:
         )
 
     async def update_sensors(self):
-        for i, j in self.attributes.items():
+        for i in self.attributes:
             if (
-                not i == "device_type"
-                and not i == "id"
-                and not i == "device_id"
-                and not i == "endpoint_id"
+                i != "device_type"
+                and i != "id"
+                and i != "device_id"
+                and i != "endpoint_id"
             ):
                 new_sensor = Sensor(
                     elem_name=i,
@@ -120,12 +119,12 @@ class Garage:
 
     async def put_garage_position(tydom_client, device_id, cover_id, position):
         logger.info("%s %s %s", cover_id, "level", position)
-        if not (position == ""):
+        if position != "":
             await tydom_client.put_devices_data(device_id, cover_id, "level", position)
 
     async def put_garage_positionCmd(tydom_client, device_id, cover_id, positionCmd):
         logger.info("%s %s %s", cover_id, "levelCmd", positionCmd)
-        if not (positionCmd == ""):
+        if positionCmd != "":
             await tydom_client.put_devices_data(
                 device_id, cover_id, "levelCmd", positionCmd
             )

@@ -8,15 +8,15 @@ from datetime import datetime
 
 from gmqtt import Client as MQTTClient
 
+from health.HealthState import HealthState
 from sensors.Alarm import Alarm
+from sensors.AutomaticDoor import AutomaticDoor
 from sensors.Boiler import Boiler
 from sensors.Cover import Cover
 from sensors.Garage import Garage
 from sensors.Light import Light
-from sensors.Switch import Switch
 from sensors.ShHvac import ShHvac
-from sensors.AutomaticDoor import AutomaticDoor
-from health.HealthState import HealthState
+from sensors.Switch import Switch
 
 logger = logging.getLogger(__name__)
 
@@ -74,7 +74,7 @@ class MqttClient:
                 client = await self.open_client()
             except asyncio.CancelledError:
                 raise
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - any failure is retried
                 logger.warning("MQTT connection error (%s), retrying in %ss", e, delay)
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, MQTT_RECONNECT_DELAY_MAX)
@@ -100,8 +100,8 @@ class MqttClient:
             client.subscribe("homeassistant/status", qos=0)
             client.subscribe(tydom_topic, qos=0)
             self.health_state.update_mqtt_status(True)
-        except Exception as e:
-            logger.info("Mqtt connection error (%s)", e)
+        except Exception:
+            logger.exception("Could not subscribe to the MQTT topics")
 
     async def on_message(self, client, topic, payload, qos, properties):
         if "update" in str(topic):

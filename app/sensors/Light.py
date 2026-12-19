@@ -1,5 +1,6 @@
 import json
 import logging
+
 from .Sensor import Sensor
 
 logger = logging.getLogger(__name__)
@@ -23,8 +24,7 @@ class Light:
         self.name = self.attributes["light_name"]
         try:
             self.current_level = self.attributes["level"]
-        except Exception as e:
-            logger.error(e)
+        except KeyError:
             self.current_level = None
         self.set_level = set_level
         self.mqtt = mqtt
@@ -65,9 +65,8 @@ class Light:
 
         try:
             await self.update_sensors()
-        except Exception as e:
-            logger.error("light sensors Error :")
-            logger.error(e)
+        except Exception:
+            logger.exception("light sensors Error")
 
         self.level_topic = light_level_topic.format(
             id=self.id, current_level=self.current_level
@@ -88,12 +87,12 @@ class Light:
         )
 
     async def update_sensors(self):
-        for i, j in self.attributes.items():
+        for i in self.attributes:
             if (
-                not i == "device_type"
-                and not i == "id"
-                and not i == "device_id"
-                and not i == "endpoint_id"
+                i != "device_type"
+                and i != "id"
+                and i != "device_id"
+                and i != "endpoint_id"
             ):
                 new_sensor = Sensor(
                     elem_name=i,
@@ -105,13 +104,13 @@ class Light:
     @staticmethod
     async def put_level(tydom_client, device_id, light_id, level):
         logger.info("%s %s %s", light_id, "level", level)
-        if not (level == ""):
+        if level != "":
             await tydom_client.put_devices_data(device_id, light_id, "level", level)
 
     @staticmethod
     async def put_level_cmd(tydom_client, device_id, light_id, level_cmd):
         logger.info("%s %s %s", light_id, "levelCmd", level_cmd)
-        if not (level_cmd == ""):
+        if level_cmd != "":
             await tydom_client.put_devices_data(
                 device_id, light_id, "levelCmd", level_cmd
             )

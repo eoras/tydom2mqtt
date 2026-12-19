@@ -13,6 +13,9 @@ def _clean_env(monkeypatch):
     monkeypatch.delenv("MQTT_SSL", raising=False)
     monkeypatch.delenv("HEALTH_ENABLED", raising=False)
     monkeypatch.delenv("TYDOM_PASSWORD", raising=False)
+    monkeypatch.delenv("MQTT_PORT", raising=False)
+    monkeypatch.delenv("TYDOM_ALARM_HOME_ZONE", raising=False)
+    monkeypatch.delenv("THERMOSTAT_HEAT_MODE_TEMP_DEFAULT", raising=False)
 
 
 # Regression guard for the gmqtt `'str' object has no attribute 'wrap_bio'`
@@ -124,3 +127,24 @@ def test_hassio_empty_tydom_password_is_ignored(monkeypatch, tmp_path):
     monkeypatch.setattr("builtins.open", mock_open(read_data=payload))
     configuration.override_configuration_for_hassio()
     assert not configuration.tydom_password
+
+
+def test_numeric_env_settings_are_ints(monkeypatch):
+    monkeypatch.setenv("MQTT_PORT", "1884")
+    monkeypatch.setenv("TYDOM_ALARM_HOME_ZONE", "3")
+    monkeypatch.setenv("THERMOSTAT_HEAT_MODE_TEMP_DEFAULT", "18")
+    configuration = Configuration()
+    assert configuration.mqtt_port == 1884
+    assert configuration.tydom_alarm_home_zone == 3
+    assert configuration.thermostat_heat_mode_temp_default == 18
+
+
+def test_empty_numeric_env_setting_falls_back_to_default(monkeypatch):
+    monkeypatch.setenv("MQTT_PORT", "")
+    assert Configuration().mqtt_port == 1883
+
+
+def test_invalid_numeric_env_setting_exits(monkeypatch):
+    monkeypatch.setenv("MQTT_PORT", "abc")
+    with pytest.raises(SystemExit):
+        Configuration()

@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 from dataclasses import dataclass
+
 from configuration.PasswordStore import PasswordStore
 from tydom.TydomClient import TydomClient
 
@@ -59,11 +60,11 @@ class Configuration:
         self.log_level = os.getenv(LOG_LEVEL, "INFO").upper()
         self.mqtt_host = os.getenv(MQTT_HOST, "localhost")
         self.mqtt_password = os.getenv(MQTT_PASSWORD, None)
-        self.mqtt_port = os.getenv(MQTT_PORT, 1883)
+        self.mqtt_port = self._env_int(MQTT_PORT, 1883)
         self.mqtt_ssl = self._parse_bool(MQTT_SSL, os.getenv(MQTT_SSL, "false"), False)
         self.mqtt_user = os.getenv(MQTT_USER, None)
-        self.tydom_alarm_home_zone = os.getenv(TYDOM_ALARM_HOME_ZONE, 1)
-        self.tydom_alarm_night_zone = os.getenv(TYDOM_ALARM_NIGHT_ZONE, 2)
+        self.tydom_alarm_home_zone = self._env_int(TYDOM_ALARM_HOME_ZONE, 1)
+        self.tydom_alarm_night_zone = self._env_int(TYDOM_ALARM_NIGHT_ZONE, 2)
         self.tydom_alarm_pin = os.getenv(TYDOM_ALARM_PIN, None)
         self.tydom_ip = os.getenv(TYDOM_IP, "mediation.tydom.com")
         self.tydom_mac = os.getenv(TYDOM_MAC, None)
@@ -72,23 +73,23 @@ class Configuration:
         # the December 2026 firmware) never open their pairing window: the
         # local password then has to be given by hand.
         self.tydom_password = os.getenv(TYDOM_PASSWORD, None)
-        self.tydom_polling_interval = os.getenv(TYDOM_POLLING_INTERVAL, 300)
+        self.tydom_polling_interval = self._env_int(TYDOM_POLLING_INTERVAL, 300)
         self.tydom_state_dir = os.getenv(TYDOM_STATE_DIR, "/data")
-        self.tydom_pairing_timeout = os.getenv(TYDOM_PAIRING_TIMEOUT, 180)
+        self.tydom_pairing_timeout = self._env_int(TYDOM_PAIRING_TIMEOUT, 180)
         self.password_store = PasswordStore(self.tydom_state_dir)
         self.deltadore_login = os.getenv(DELTADORE_LOGIN, None)
         self.deltadore_password = os.getenv(DELTADORE_PASSWORD, None)
         self.thermostat_custom_presets = os.getenv(THERMOSTAT_CUSTOM_PRESETS, None)
-        self.thermostat_cool_mode_temp_default = os.getenv(
+        self.thermostat_cool_mode_temp_default = self._env_int(
             THERMOSTAT_COOL_MODE_TEMP_DEFAULT, 26
         )
-        self.thermostat_heat_mode_temp_default = os.getenv(
+        self.thermostat_heat_mode_temp_default = self._env_int(
             THERMOSTAT_HEAT_MODE_TEMP_DEFAULT, 16
         )
         self.health_enabled = self._parse_bool(
             HEALTH_ENABLED, os.getenv(HEALTH_ENABLED, "true"), True
         )
-        self.health_port = int(os.getenv(HEALTH_PORT, 8080))
+        self.health_port = self._env_int(HEALTH_PORT, 8080)
 
     @staticmethod
     def load():
@@ -217,8 +218,8 @@ class Configuration:
                     if HEALTH_PORT in data and data[HEALTH_PORT] != "":
                         self.health_port = int(data[HEALTH_PORT])
 
-                except Exception as e:
-                    logger.error("Parsing error %s", e)
+                except Exception:
+                    logger.exception("Parsing error in %s", hassio_options_file_path)
 
         except FileNotFoundError:
             logger.debug("Hassio environment not detected")
@@ -304,6 +305,23 @@ class Configuration:
 
     def to_json(self):
         return json.dumps(self, default=lambda o: o.__dict__, sort_keys=True, indent=4)
+
+    @staticmethod
+    def _env_int(name, default):
+        """Read an integer setting from the environment.
+
+        Environment variables are always strings: returning them as-is gave
+        some settings (MQTT_PORT, alarm zones, thermostat temperatures) a str
+        where an int is expected. An unset or empty variable means default.
+        """
+        value = os.getenv(name)
+        if value is None or value.strip() == "":
+            return default
+        try:
+            return int(value)
+        except ValueError:
+            logger.error("%s must be an integer, got %r", name, value)
+            sys.exit(1)
 
     @staticmethod
     def _parse_bool(name, value, default):

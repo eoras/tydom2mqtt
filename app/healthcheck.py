@@ -13,7 +13,7 @@ import sys
 # Run from any directory: the application packages live next to this file.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from configuration.Configuration import Configuration  # noqa: E402
+from configuration.Configuration import Configuration
 
 # Configuration logs at INFO while loading; keep the healthcheck output clean.
 logging.disable(logging.INFO)
@@ -41,7 +41,7 @@ def check(port):
         response = conn.getresponse()
         conn.close()
         return 0 if response.status == 200 else 1
-    except Exception:
+    except Exception:  # noqa: BLE001 - any failure to reach it means unhealthy
         return 1
 
 

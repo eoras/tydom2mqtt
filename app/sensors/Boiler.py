@@ -196,55 +196,50 @@ class Boiler:
                     retain=True,
                 )
 
-                if await self.tydom_client.get_thermostat_custom_presets() is not None:
-                    if self.attributes["setpoint"] is not None:
-                        presets = (
-                            await self.tydom_client.get_thermostat_custom_presets()
-                        )
-                        if (
-                            len(
-                                [
-                                    i
-                                    for i in presets
-                                    if float(presets[i])
-                                    == float(self.attributes["setpoint"])
-                                ]
-                            )
-                            == 1
-                        ):
-                            set_preset = [
+                if (
+                    await self.tydom_client.get_thermostat_custom_presets() is not None
+                    and self.attributes["setpoint"] is not None
+                ):
+                    presets = await self.tydom_client.get_thermostat_custom_presets()
+                    if (
+                        len(
+                            [
                                 i
                                 for i in presets
                                 if float(presets[i])
                                 == float(self.attributes["setpoint"])
-                            ][0]
-                        elif (
+                            ]
+                        )
+                        == 1
+                    ):
+                        set_preset = next(
+                            i
+                            for i in presets
+                            if float(presets[i]) == float(self.attributes["setpoint"])
+                        )
+                    elif (
+                        await self.tydom_client.get_thermostat_custom_current_preset(
+                            self.device_id
+                        )
+                        == "none"
+                    ) or float(self.attributes["setpoint"]) == float(
+                        presets[
                             await self.tydom_client.get_thermostat_custom_current_preset(
                                 self.device_id
                             )
-                            == "none"
-                        ):
-                            set_preset = await self.tydom_client.get_thermostat_custom_current_preset(
-                                self.device_id
-                            )
-                        elif float(self.attributes["setpoint"]) == float(
-                            presets[
-                                await self.tydom_client.get_thermostat_custom_current_preset(
-                                    self.device_id
-                                )
-                            ]
-                        ):
-                            set_preset = await self.tydom_client.get_thermostat_custom_current_preset(
-                                self.device_id
-                            )
-                        else:
-                            set_preset = "none"
-                        self.mqtt.mqtt_client.publish(
-                            self.config["preset_mode_state_topic"],
-                            set_preset,
-                            qos=0,
-                            retain=True,
+                        ]
+                    ):
+                        set_preset = await self.tydom_client.get_thermostat_custom_current_preset(
+                            self.device_id
                         )
+                    else:
+                        set_preset = "none"
+                    self.mqtt.mqtt_client.publish(
+                        self.config["preset_mode_state_topic"],
+                        set_preset,
+                        qos=0,
+                        retain=True,
+                    )
 
             if self.current_setpoint is not None and self.current_temp is not None:
                 if self.current_authorization is not None:
@@ -274,7 +269,7 @@ class Boiler:
                         retain=True,
                     )
 
-            if "thermicLevel" in self.attributes and self.attributes["thermicLevel"]:
+            if self.attributes.get("thermicLevel"):
                 if await self.tydom_client.get_thermostat_custom_presets() is None:
                     self.mqtt.mqtt_client.publish(
                         self.config["preset_mode_state_topic"],
@@ -305,9 +300,10 @@ class Boiler:
                 self.current_thermic_level is not None
                 or self.current_authorization is not None
             ):
-                if self.current_thermic_level == "STOP":
-                    mode = "off"
-                elif self.current_authorization == "STOP":
+                if (
+                    self.current_thermic_level == "STOP"
+                    or self.current_authorization == "STOP"
+                ):
                     mode = "off"
                 elif self.current_authorization == "COOLING":
                     mode = "cool"
@@ -331,7 +327,7 @@ class Boiler:
     @staticmethod
     async def put_temperature(tydom_client, device_id, boiler_id, set_setpoint):
         logger.info("%s %s %s", boiler_id, "set_setpoint", set_setpoint)
-        if not (set_setpoint == ""):
+        if set_setpoint != "":
             await tydom_client.put_devices_data(
                 device_id, boiler_id, "setpoint", set_setpoint
             )
@@ -410,7 +406,7 @@ class Boiler:
 
     @staticmethod
     async def put_thermic_level(tydom_client, device_id, boiler_id, set_thermic_level):
-        if not (set_thermic_level == ""):
+        if set_thermic_level != "":
             logger.info(
                 "Set thermic level (device=%s, level=%s)", device_id, set_thermic_level
             )

@@ -55,9 +55,8 @@ class AutomaticDoor:
 
         try:
             await self.update_sensors()
-        except Exception as e:
-            logger.error("AutomaticDoor sensors Error :")
-            logger.error(e)
+        except Exception:
+            logger.exception("AutomaticDoor sensors Error")
 
         if self.mqtt is not None:
             self.mqtt.mqtt_client.publish(
@@ -67,12 +66,12 @@ class AutomaticDoor:
         logger.info("AutomaticDoor created / updated : %s %s", self.name, self.id)
 
     async def update_sensors(self):
-        for i, j in self.attributes.items():
+        for i in self.attributes:
             if (
-                not i == "device_type"
-                and not i == "id"
-                and not i == "device_id"
-                and not i == "endpoint_id"
+                i != "device_type"
+                and i != "id"
+                and i != "device_id"
+                and i != "endpoint_id"
             ):
                 new_sensor = Sensor(
                     elem_name=i,
@@ -84,7 +83,7 @@ class AutomaticDoor:
     @staticmethod
     async def put_podPosition(tydom_client, device_id, door_id, position):
         logger.info("put_podPosition: %s to %s", device_id, position)
-        if not (position == ""):
+        if position != "":
             # ex: 'podPosition': 'OPEN'
             await tydom_client.put_devices_data(
                 device_id, door_id, "podPosition", position

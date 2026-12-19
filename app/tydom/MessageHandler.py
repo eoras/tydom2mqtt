@@ -6,14 +6,14 @@ from http.server import BaseHTTPRequestHandler
 from io import BytesIO
 
 from sensors.Alarm import Alarm
+from sensors.AutomaticDoor import AutomaticDoor
 from sensors.Boiler import Boiler
 from sensors.Cover import Cover
 from sensors.Garage import Garage
 from sensors.Light import Light
 from sensors.Sensor import Sensor
-from sensors.Switch import Switch
 from sensors.ShHvac import ShHvac
-from sensors.AutomaticDoor import AutomaticDoor
+from sensors.Switch import Switch
 
 logger = logging.getLogger(__name__)
 
@@ -307,9 +307,9 @@ device_conso_keywords = device_conso_classes.keys()
 deviceSmokeKeywords = ["techSmokeDefect"]
 
 # Device dict for parsing
-device_name = dict()
-device_endpoint = dict()
-device_type = dict()
+device_name = {}
+device_endpoint = {}
+device_type = {}
 
 
 class MessageHandler:
@@ -325,7 +325,7 @@ class MessageHandler:
         first = str(bytes_str[:40])
 
         try:
-            if "Uri-Origin: /refresh/all" in first in first:
+            if "Uri-Origin: /refresh/all" in first:
                 pass
             elif (
                 ("PUT /devices/data" in first)
@@ -336,55 +336,48 @@ class MessageHandler:
                 try:
                     try:
                         incoming = self.parse_put_response(bytes_str)
-                    except BaseException:
+                    except Exception:  # noqa: BLE001 - any parse failure: try the Tywatt framing
                         # Tywatt response starts at 7
                         incoming = self.parse_put_response(bytes_str, 7)
                     await self.parse_response(incoming)
-                except BaseException as e:
-                    logger.error(
+                except Exception:
+                    logger.exception(
                         "Error when parsing devices/data tydom message (%s)", bytes_str
                     )
-                    logger.exception(e)
             elif "scn" in first:
                 try:
                     await self.parse_response(bytes_str)
                     logger.debug("Scenarii message processed")
-                except BaseException as e:
-                    logger.error(
+                except Exception:
+                    logger.exception(
                         "Error when parsing Scenarii tydom message (%s)", bytes_str
                     )
-                    logger.exception(e)
             elif "POST" in first:
                 try:
                     incoming = self.parse_put_response(bytes_str)
                     await self.parse_response(incoming)
                     logger.debug("POST message processed")
-                except BaseException as e:
-                    logger.error(
+                except Exception:
+                    logger.exception(
                         "Error when parsing POST tydom message (%s)", bytes_str
                     )
-                    logger.exception(e)
             elif "HTTP/1.1" in first:
                 response = self.response_from_bytes(bytes_str[len(self.cmd_prefix) :])
                 incoming = response.decode("utf-8")
                 try:
                     await self.parse_response(incoming)
-                except BaseException as e:
-                    logger.error(
+                except Exception:
+                    logger.exception(
                         "Error when parsing HTTP/1.1 tydom message (%s)", bytes_str
                     )
-                    logger.exception(e)
             else:
                 logger.warning("Unknown tydom message type received (%s)", bytes_str)
 
-        except Exception as e:
-            logger.error(
-                "Technical error when parsing tydom message (error=%s), (message=%s)",
-                e,
-                bytes_str,
+        except Exception:
+            logger.exception(
+                "Technical error when parsing tydom message (message=%s)", bytes_str
             )
             logger.debug("Incoming payload (%s)", incoming)
-            logger.exception(e)
 
     # Basic response parsing. Typically GET responses + instanciate covers and
     # alarm class for updating data
@@ -449,10 +442,9 @@ class MessageHandler:
                             parsed.get("mode"),
                             parsed.get("support"),
                         )
-                except Exception as e:
-                    logger.error("Error on parsing tydom response (%s)", e)
+                except Exception:
+                    logger.exception("Error on parsing tydom response")
                     logger.error("Incoming data (%s)", data)
-                    logger.exception(e)
             logger.debug("Incoming data parsed with success")
 
     @staticmethod
@@ -632,68 +624,64 @@ class MessageHandler:
                     element_validity = elem["validity"]
                     print_id = name_of_id if len(name_of_id) != 0 else device_id
 
-                    if type_of_id == "light":
-                        if (
-                            element_name in deviceLightKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_light["device_id"] = device_id
-                            attr_light["endpoint_id"] = endpoint_id
-                            attr_light["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_light["light_name"] = print_id
-                            attr_light["name"] = print_id
-                            attr_light["device_type"] = "light"
-                            attr_light[element_name] = element_value
+                    if type_of_id == "light" and (
+                        element_name in deviceLightKeywords
+                        and element_validity == "upToDate"
+                    ):
+                        attr_light["device_id"] = device_id
+                        attr_light["endpoint_id"] = endpoint_id
+                        attr_light["id"] = str(device_id) + "_" + str(endpoint_id)
+                        attr_light["light_name"] = print_id
+                        attr_light["name"] = print_id
+                        attr_light["device_type"] = "light"
+                        attr_light[element_name] = element_value
 
                     if (
                         type_of_id == "shutter"
                         or type_of_id == "awning"
                         or type_of_id == "klineShutter"
+                    ) and (
+                        element_name in deviceCoverKeywords
+                        and element_validity == "upToDate"
                     ):
-                        if (
-                            element_name in deviceCoverKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_cover["device_id"] = device_id
-                            attr_cover["endpoint_id"] = endpoint_id
-                            attr_cover["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_cover["cover_name"] = print_id
-                            attr_cover["name"] = print_id
-                            attr_cover["device_type"] = "cover"
+                        attr_cover["device_id"] = device_id
+                        attr_cover["endpoint_id"] = endpoint_id
+                        attr_cover["id"] = str(device_id) + "_" + str(endpoint_id)
+                        attr_cover["cover_name"] = print_id
+                        attr_cover["name"] = print_id
+                        attr_cover["device_type"] = "cover"
 
-                            if element_name == "slope":
-                                attr_cover["tilt"] = element_value
-                            else:
-                                attr_cover[element_name] = element_value
+                        if element_name == "slope":
+                            attr_cover["tilt"] = element_value
+                        else:
+                            attr_cover[element_name] = element_value
 
-                    if type_of_id == "belmDoor" or type_of_id == "klineDoor":
-                        if (
-                            element_name in deviceDoorKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_door["device_id"] = device_id
-                            attr_door["endpoint_id"] = endpoint_id
-                            attr_door["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_door["door_name"] = print_id
-                            attr_door["name"] = print_id
-                            attr_door["device_type"] = "sensor"
-                            attr_door["element_name"] = element_name
-                            attr_door[element_name] = element_value
+                    if (type_of_id == "belmDoor" or type_of_id == "klineDoor") and (
+                        element_name in deviceDoorKeywords
+                        and element_validity == "upToDate"
+                    ):
+                        attr_door["device_id"] = device_id
+                        attr_door["endpoint_id"] = endpoint_id
+                        attr_door["id"] = str(device_id) + "_" + str(endpoint_id)
+                        attr_door["door_name"] = print_id
+                        attr_door["name"] = print_id
+                        attr_door["device_type"] = "sensor"
+                        attr_door["element_name"] = element_name
+                        attr_door[element_name] = element_value
 
-                    if type_of_id == "belmDoor" or type_of_id == "klineDoor":
-                        if (
-                            element_name in deviceAutomaticDoorKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_automatic_door["device_id"] = device_id
-                            attr_automatic_door["endpoint_id"] = endpoint_id
-                            attr_automatic_door["id"] = (
-                                str(device_id) + "_" + str(endpoint_id)
-                            )
-                            attr_automatic_door["name"] = print_id
-                            attr_automatic_door["device_type"] = "AutomaticDoor"
-                            attr_automatic_door["element_name"] = element_name
-                            attr_automatic_door[element_name] = element_value
+                    if (type_of_id == "belmDoor" or type_of_id == "klineDoor") and (
+                        element_name in deviceAutomaticDoorKeywords
+                        and element_validity == "upToDate"
+                    ):
+                        attr_automatic_door["device_id"] = device_id
+                        attr_automatic_door["endpoint_id"] = endpoint_id
+                        attr_automatic_door["id"] = (
+                            str(device_id) + "_" + str(endpoint_id)
+                        )
+                        attr_automatic_door["name"] = print_id
+                        attr_automatic_door["device_type"] = "AutomaticDoor"
+                        attr_automatic_door["element_name"] = element_name
+                        attr_automatic_door[element_name] = element_value
 
                     if (
                         type_of_id == "windowFrench"
@@ -701,217 +689,198 @@ class MessageHandler:
                         or type_of_id == "windowSliding"
                         or type_of_id == "klineWindowFrench"
                         or type_of_id == "klineWindowSliding"
+                    ) and (
+                        element_name in deviceDoorKeywords
+                        and element_validity == "upToDate"
                     ):
-                        if (
-                            element_name in deviceDoorKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_window["device_id"] = device_id
-                            attr_window["endpoint_id"] = endpoint_id
-                            attr_window["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_window["door_name"] = print_id
-                            attr_window["name"] = print_id
-                            attr_window["device_type"] = "sensor"
-                            attr_window["element_name"] = element_name
-                            attr_window[element_name] = element_value
+                        attr_window["device_id"] = device_id
+                        attr_window["endpoint_id"] = endpoint_id
+                        attr_window["id"] = str(device_id) + "_" + str(endpoint_id)
+                        attr_window["door_name"] = print_id
+                        attr_window["name"] = print_id
+                        attr_window["device_type"] = "sensor"
+                        attr_window["element_name"] = element_name
+                        attr_window[element_name] = element_value
 
-                    if type_of_id == "sensorThermo" or type_of_id == "sensorSun":
-                        if (
-                            element_name in deviceSensorsKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_sensor["device_id"] = device_id
-                            attr_sensor["endpoint_id"] = endpoint_id
-                            attr_sensor["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_sensor["name"] = print_id
-                            attr_sensor["device_type"] = "sensor"
-                            attr_sensor["element_name"] = element_name
+                    if (type_of_id == "sensorThermo" or type_of_id == "sensorSun") and (
+                        element_name in deviceSensorsKeywords
+                        and element_validity == "upToDate"
+                    ):
+                        attr_sensor["device_id"] = device_id
+                        attr_sensor["endpoint_id"] = endpoint_id
+                        attr_sensor["id"] = str(device_id) + "_" + str(endpoint_id)
+                        attr_sensor["name"] = print_id
+                        attr_sensor["device_type"] = "sensor"
+                        attr_sensor["element_name"] = element_name
 
-                            # Normalize value types and enrich HA discovery for graphing
-                            normalized_value = element_value
-                            try:
-                                # Convert common numeric strings (e.g., "123 W", "12,3") to number
-                                if isinstance(normalized_value, str):
-                                    sanitized = normalized_value.replace(",", ".")
-                                    match = re.search(
-                                        r"[-+]?[0-9]*\.?[0-9]+", sanitized
+                        # Normalize value types and enrich HA discovery for graphing
+                        normalized_value = element_value
+                        try:
+                            # Convert common numeric strings (e.g., "123 W", "12,3") to number
+                            if isinstance(normalized_value, str):
+                                sanitized = normalized_value.replace(",", ".")
+                                match = re.search(r"[-+]?[0-9]*\.?[0-9]+", sanitized)
+                                if match:
+                                    val_str = match.group(0)
+                                    normalized_value = (
+                                        float(val_str)
+                                        if "." in val_str
+                                        else int(val_str)
                                     )
-                                    if match:
-                                        val_str = match.group(0)
-                                        normalized_value = (
-                                            float(val_str)
-                                            if "." in val_str
-                                            else int(val_str)
-                                        )
-                            except Exception:
-                                # Keep original value if conversion fails
-                                normalized_value = element_value
+                        except (TypeError, ValueError):
+                            # Keep original value if conversion fails
+                            normalized_value = element_value
 
-                            # Home Assistant typing and units
-                            if element_name == "outTemperature":
-                                # Temperature in Celsius
-                                attr_sensor["device_class"] = "temperature"
-                                attr_sensor["state_class"] = "measurement"
-                                attr_sensor["unit_of_measurement"] = "°C"
-                            elif element_name == "lightPower":
-                                # Power in Watts
-                                attr_sensor["device_class"] = "power"
-                                attr_sensor["state_class"] = "measurement"
-                                attr_sensor["unit_of_measurement"] = "W"
+                        # Home Assistant typing and units
+                        if element_name == "outTemperature":
+                            # Temperature in Celsius
+                            attr_sensor["device_class"] = "temperature"
+                            attr_sensor["state_class"] = "measurement"
+                            attr_sensor["unit_of_measurement"] = "°C"
+                        elif element_name == "lightPower":
+                            # Power in Watts
+                            attr_sensor["device_class"] = "power"
+                            attr_sensor["state_class"] = "measurement"
+                            attr_sensor["unit_of_measurement"] = "W"
 
-                            attr_sensor[element_name] = normalized_value
+                        attr_sensor[element_name] = normalized_value
 
-                    if type_of_id == "boiler":
-                        if (
-                            element_name in deviceBoilerKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_boiler["device_id"] = device_id
-                            attr_boiler["endpoint_id"] = endpoint_id
-                            attr_boiler["id"] = str(device_id) + "_" + str(endpoint_id)
-                            # attr_boiler['boiler_name'] = print_id
-                            attr_boiler["name"] = print_id
-                            attr_boiler["device_type"] = "climate"
-                            attr_boiler[element_name] = element_value
+                    if type_of_id == "boiler" and (
+                        element_name in deviceBoilerKeywords
+                        and element_validity == "upToDate"
+                    ):
+                        attr_boiler["device_id"] = device_id
+                        attr_boiler["endpoint_id"] = endpoint_id
+                        attr_boiler["id"] = str(device_id) + "_" + str(endpoint_id)
+                        # attr_boiler['boiler_name'] = print_id
+                        attr_boiler["name"] = print_id
+                        attr_boiler["device_type"] = "climate"
+                        attr_boiler[element_name] = element_value
 
-                    if type_of_id == "alarm":
-                        if (
-                            element_name in deviceAlarmKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_alarm["device_id"] = device_id
-                            attr_alarm["endpoint_id"] = endpoint_id
-                            attr_alarm["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_alarm["alarm_name"] = "Tyxal Alarm"
-                            attr_alarm["name"] = "Tyxal Alarm"
-                            attr_alarm["device_type"] = "alarm_control_panel"
-                            attr_alarm[element_name] = element_value
+                    if type_of_id == "alarm" and (
+                        element_name in deviceAlarmKeywords
+                        and element_validity == "upToDate"
+                    ):
+                        attr_alarm["device_id"] = device_id
+                        attr_alarm["endpoint_id"] = endpoint_id
+                        attr_alarm["id"] = str(device_id) + "_" + str(endpoint_id)
+                        attr_alarm["alarm_name"] = "Tyxal Alarm"
+                        attr_alarm["name"] = "Tyxal Alarm"
+                        attr_alarm["device_type"] = "alarm_control_panel"
+                        attr_alarm[element_name] = element_value
 
                     if (
                         type_of_id == "garage_door_horizontal"
                         or type_of_id == "garage_door"
                         or type_of_id == "gate"
+                    ) and (
+                        element_name in deviceGaragelKeywords
+                        and element_validity == "upToDate"
                     ):
-                        if (
-                            element_name in deviceGaragelKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_garage["device_id"] = device_id
-                            attr_garage["endpoint_id"] = endpoint_id
-                            attr_garage["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_garage["cover_name"] = print_id
-                            attr_garage["name"] = print_id
-                            attr_garage["device_type"] = "garage"
-                            if type_of_id == "garage_door":
-                                attr_garage["cover_class"] = "garage"
-                            else:
-                                attr_garage["cover_class"] = "gate"
-                            attr_garage[element_name] = element_value
+                        attr_garage["device_id"] = device_id
+                        attr_garage["endpoint_id"] = endpoint_id
+                        attr_garage["id"] = str(device_id) + "_" + str(endpoint_id)
+                        attr_garage["cover_name"] = print_id
+                        attr_garage["name"] = print_id
+                        attr_garage["device_type"] = "garage"
+                        if type_of_id == "garage_door":
+                            attr_garage["cover_class"] = "garage"
+                        else:
+                            attr_garage["cover_class"] = "gate"
+                        attr_garage[element_name] = element_value
 
-                    if type_of_id == "conso":
-                        if (
-                            element_name in device_conso_keywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_conso = {
-                                "device_id": device_id,
-                                "endpoint_id": endpoint_id,
-                                "id": str(device_id) + "_" + str(endpoint_id),
-                                "name": print_id,
-                                "device_type": "sensor",
-                                element_name: element_value,
-                            }
+                    if type_of_id == "conso" and (
+                        element_name in device_conso_keywords
+                        and element_validity == "upToDate"
+                    ):
+                        attr_conso = {
+                            "device_id": device_id,
+                            "endpoint_id": endpoint_id,
+                            "id": str(device_id) + "_" + str(endpoint_id),
+                            "name": print_id,
+                            "device_type": "sensor",
+                            element_name: element_value,
+                        }
 
-                            if element_name in device_conso_classes:
-                                attr_conso["device_class"] = device_conso_classes[
-                                    element_name
-                                ]
+                        if element_name in device_conso_classes:
+                            attr_conso["device_class"] = device_conso_classes[
+                                element_name
+                            ]
 
-                            if element_name in device_conso_unit_of_measurement:
-                                attr_conso["unit_of_measurement"] = (
-                                    device_conso_unit_of_measurement[element_name]
-                                )
-
-                            new_conso = Sensor(
-                                elem_name=element_name,
-                                tydom_attributes_payload=attr_conso,
-                                mqtt=self.mqtt_client,
+                        if element_name in device_conso_unit_of_measurement:
+                            attr_conso["unit_of_measurement"] = (
+                                device_conso_unit_of_measurement[element_name]
                             )
-                            await new_conso.update()
 
-                    if type_of_id == "sh_hvac":
-                        if (
-                            element_name in deviceShHvacKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_sh_hvac["device_id"] = device_id
-                            attr_sh_hvac["endpoint_id"] = endpoint_id
-                            attr_sh_hvac["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_sh_hvac["name"] = print_id
-                            attr_sh_hvac["device_type"] = "sh_hvac"
-                            attr_sh_hvac[element_name] = element_value
+                        new_conso = Sensor(
+                            elem_name=element_name,
+                            tydom_attributes_payload=attr_conso,
+                            mqtt=self.mqtt_client,
+                        )
+                        await new_conso.update()
 
-                    if type_of_id == "smoke":
-                        if (
-                            element_name in deviceSmokeKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_smoke["device_id"] = device_id
-                            attr_smoke["device_class"] = "smoke"
-                            attr_smoke["endpoint_id"] = endpoint_id
-                            attr_smoke["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_smoke["name"] = print_id
-                            attr_smoke["device_type"] = "sensor"
-                            attr_smoke["element_name"] = element_name
-                            attr_smoke[element_name] = element_value
+                    if type_of_id == "sh_hvac" and (
+                        element_name in deviceShHvacKeywords
+                        and element_validity == "upToDate"
+                    ):
+                        attr_sh_hvac["device_id"] = device_id
+                        attr_sh_hvac["endpoint_id"] = endpoint_id
+                        attr_sh_hvac["id"] = str(device_id) + "_" + str(endpoint_id)
+                        attr_sh_hvac["name"] = print_id
+                        attr_sh_hvac["device_type"] = "sh_hvac"
+                        attr_sh_hvac[element_name] = element_value
 
-                    if type_of_id == "unknown":
-                        if (
+                    if type_of_id == "smoke" and (
+                        element_name in deviceSmokeKeywords
+                        and element_validity == "upToDate"
+                    ):
+                        attr_smoke["device_id"] = device_id
+                        attr_smoke["device_class"] = "smoke"
+                        attr_smoke["endpoint_id"] = endpoint_id
+                        attr_smoke["id"] = str(device_id) + "_" + str(endpoint_id)
+                        attr_smoke["name"] = print_id
+                        attr_smoke["device_type"] = "sensor"
+                        attr_smoke["element_name"] = element_name
+                        attr_smoke[element_name] = element_value
+
+                    if type_of_id == "unknown" and (
+                        (
                             element_name in deviceMotionKeywords
                             and element_validity == "upToDate"
-                        ):
-                            attr_ukn["device_id"] = device_id
-                            attr_ukn["endpoint_id"] = endpoint_id
-                            attr_ukn["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_ukn["name"] = print_id
-                            attr_ukn["device_type"] = "sensor"
-                            attr_ukn["element_name"] = element_name
-                            attr_ukn[element_name] = element_value
-                        elif (
+                        )
+                        or (
                             element_name in deviceDoorKeywords
                             and element_validity == "upToDate"
-                        ):
-                            attr_ukn["device_id"] = device_id
-                            attr_ukn["endpoint_id"] = endpoint_id
-                            attr_ukn["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_ukn["name"] = print_id
-                            attr_ukn["device_type"] = "sensor"
-                            attr_ukn["element_name"] = element_name
-                            attr_ukn[element_name] = element_value
+                        )
+                    ):
+                        attr_ukn["device_id"] = device_id
+                        attr_ukn["endpoint_id"] = endpoint_id
+                        attr_ukn["id"] = str(device_id) + "_" + str(endpoint_id)
+                        attr_ukn["name"] = print_id
+                        attr_ukn["device_type"] = "sensor"
+                        attr_ukn["element_name"] = element_name
+                        attr_ukn[element_name] = element_value
 
-                    if type_of_id == "others":
-                        if (
-                            element_name in deviceLightKeywords
-                            and element_validity == "upToDate"
-                        ):
-                            attr_light["device_id"] = device_id
-                            attr_light["endpoint_id"] = endpoint_id
-                            attr_light["id"] = str(device_id) + "_" + str(endpoint_id)
-                            attr_light["light_name"] = print_id
-                            attr_light["name"] = print_id
-                            # later replace with commented condition below
-                            attr_light["device_type"] = "light"
-                            attr_light[element_name] = element_value
+                    if type_of_id == "others" and (
+                        element_name in deviceLightKeywords
+                        and element_validity == "upToDate"
+                    ):
+                        attr_light["device_id"] = device_id
+                        attr_light["endpoint_id"] = endpoint_id
+                        attr_light["id"] = str(device_id) + "_" + str(endpoint_id)
+                        attr_light["light_name"] = print_id
+                        attr_light["name"] = print_id
+                        # later replace with commented condition below
+                        attr_light["device_type"] = "light"
+                        attr_light[element_name] = element_value
 
-                            # if condition_to_define_light_or_switch:
-                            #    attr_light['device_type'] = 'light'
-                            # else:
-                            #    attr_light['device_type'] = 'switch'
+                        # if condition_to_define_light_or_switch:
+                        #    attr_light['device_type'] = 'light'
+                        # else:
+                        #    attr_light['device_type'] = 'switch'
 
-            except Exception as e:
-                logger.error("msg_data error in parsing !")
-                logger.error(e)
-                logger.exception(e)
+            except Exception:
+                logger.exception("msg_data error in parsing !")
 
             if "device_type" in attr_cover and attr_cover["device_type"] == "cover":
                 new_cover = Cover(tydom_attributes=attr_cover, mqtt=self.mqtt_client)
@@ -1027,11 +996,13 @@ class MessageHandler:
                         "alarmMode" in attr_alarm and attr_alarm["alarmMode"] == "ZONE"
                     ):
                         state = "armed_home"
-                    elif "alarmMode" in attr_alarm and attr_alarm["alarmMode"] == "OFF":
-                        state = "disarmed"
                     elif (
                         "alarmMode" in attr_alarm
-                        and attr_alarm["alarmMode"] == "MAINTENANCE"
+                        and attr_alarm["alarmMode"] == "OFF"
+                        or (
+                            "alarmMode" in attr_alarm
+                            and attr_alarm["alarmMode"] == "MAINTENANCE"
+                        )
                     ):
                         state = "disarmed"
 
@@ -1051,10 +1022,8 @@ class MessageHandler:
                     else:
                         await alarm.update_sensors()
 
-                except Exception as e:
-                    logger.error("Error in alarm parsing !")
-                    logger.error(e)
-                    pass
+                except Exception:
+                    logger.exception("Error in alarm parsing !")
             else:
                 pass
 
@@ -1163,8 +1132,8 @@ class MessageHandler:
                                             )
                                             await new_conso.update()
 
-                    except Exception as e:
-                        logger.error("Error when parsing msg_cdata (%s)", e)
+                    except Exception:
+                        logger.exception("Error when parsing msg_cdata")
 
     # PUT response DIRTY parsing
     def parse_put_response(self, bytes_str, start=6):
@@ -1174,7 +1143,7 @@ class MessageHandler:
         fields = fields[start:]  # ignore the PUT / HTTP/1.1
         end_parsing = False
         i = 0
-        output = str()
+        output = ""
         while not end_parsing:
             field = fields[i]
             if len(field) == 0 or field == "0":
@@ -1201,7 +1170,7 @@ class MessageHandler:
 
     def get_type_from_id(self, id):
         device_type_detected = ""
-        if id in device_type.keys():
+        if id in device_type:
             device_type_detected = device_type[id]
         else:
             logger.warning("Unknown device type (%s)", id)
@@ -1210,7 +1179,7 @@ class MessageHandler:
     # Get pretty name for a device id
     def get_name_from_id(self, id):
         name = ""
-        if id in device_name.keys():
+        if id in device_name:
             name = device_name[id]
         else:
             logger.warning("Unknown device name (%s)", id)

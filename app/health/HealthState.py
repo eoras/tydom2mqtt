@@ -1,6 +1,6 @@
 import logging
 import time
-from typing import Dict, Optional
+from typing import Optional, Self
 
 logger = logging.getLogger(__name__)
 
@@ -10,7 +10,7 @@ class HealthState:
 
     _instance: Optional["HealthState"] = None
 
-    def __new__(cls) -> "HealthState":
+    def __new__(cls) -> Self:
         if cls._instance is None:
             cls._instance = super().__new__(cls)
             cls._instance._initialized = False
@@ -24,8 +24,8 @@ class HealthState:
         self.start_time: float = time.time()
         self.mqtt_connected: bool = False
         self.tydom_connected: bool = False
-        self.last_tydom_message_time: Optional[float] = None
-        self.tasks_heartbeat: Dict[str, float] = {}
+        self.last_tydom_message_time: float | None = None
+        self.tasks_heartbeat: dict[str, float] = {}
 
         # Timeout configuration. These are conservative startup defaults;
         # main.py overrides both at boot via set_timeouts_from_polling_interval()

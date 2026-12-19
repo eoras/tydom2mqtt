@@ -9,19 +9,21 @@ import ssl
 import sys
 import time
 
-import websockets
 import requests
+import websockets
 from requests.auth import HTTPDigestAuth
 from urllib3 import encode_multipart_formdata
+
+from health.HealthState import HealthState
+
 from .const import (
     DELTADORE_API_SITES,
     DELTADORE_AUTH_CLIENTID,
+    DELTADORE_AUTH_GRANT_TYPE,
     DELTADORE_AUTH_SCOPE,
     DELTADORE_AUTH_URL,
-    DELTADORE_AUTH_GRANT_TYPE,
     MEDIATION_URL,
 )
-from health.HealthState import HealthState
 
 logger = logging.getLogger(__name__)
 
@@ -160,14 +162,15 @@ class TydomClient:
                 and "gateway" in json_response["sites"][0]
             ):
                 password = json_response["sites"][0]["gateway"]["password"]
+            # Never log the password itself.
             logger.debug(
-                "Your Tydom password : %s",
-                json_response["sites"][0]["gateway"]["password"],
+                "Gateway password %s from Delta Dore",
+                "received" if password else "not found",
             )
             return password
 
-        except Exception as e:
-            logger.info(e)
+        except (requests.RequestException, ValueError, KeyError, IndexError) as e:
+            logger.warning("Could not get the gateway password from Delta Dore (%r)", e)
             return None
 
     @staticmethod
@@ -190,7 +193,7 @@ class TydomClient:
                 ssl=ssl_context,
                 ping_timeout=None,
             )
-        except Exception:
+        except (OSError, TimeoutError, websockets.WebSocketException):
             # Still locked, or unreachable; the caller decides whether to
             # keep waiting.
             return None
@@ -213,7 +216,7 @@ class TydomClient:
                 if "/configs/gateway/password" in text:
                     return TydomClient.extract_password(text)
             return None
-        except Exception as e:
+        except (OSError, TimeoutError, websockets.WebSocketException) as e:
             logger.warning("Could not read the local password (%s)", e)
             return None
         finally:
@@ -286,14 +289,14 @@ class TydomClient:
         # A local hub can hand out its own password once its button is
         # pressed, so an empty password is not a fatal configuration error
         # there: pair first, then connect with what we were given.
-        if not self.remote_mode and not self.password and allow_pairing:
-            if not await self.pair_locally():
-                logger.error(
-                    "Nobody pressed the button on the Tydom hub, so no local "
-                    "password could be obtained. Restart and press it to "
-                    "pair."
-                )
-                sys.exit(1)
+        needs_pairing = not self.remote_mode and not self.password and allow_pairing
+        if needs_pairing and not await self.pair_locally():
+            logger.error(
+                "Nobody pressed the button on the Tydom hub, so no local "
+                "password could be obtained. Restart and press it to "
+                "pair."
+            )
+            sys.exit(1)
 
         # The challenge request uses the blocking http.client: run it in a
         # thread so a slow or unresponsive hub never freezes the event loop.
@@ -371,7 +374,7 @@ class TydomClient:
                 "cloud API: they are two different secrets."
             )
             sys.exit(1)
-        except (OSError, asyncio.TimeoutError, websockets.WebSocketException) as e:
+        except (TimeoutError, OSError, websockets.WebSocketException) as e:
             # Recent firmwares do not answer a refused digest with a second
             # 401: they hang up, which surfaces here as "did not receive a
             # valid HTTP response". The same happens when the hub is simply
@@ -407,7 +410,7 @@ class TydomClient:
         try:
             conn.request(
                 "GET",
-                "/mediation/client?mac={}&appli=1".format(self.mac),
+                f"/mediation/client?mac={self.mac}&appli=1",
                 None,
                 http_headers,
             )
@@ -446,7 +449,7 @@ class TydomClient:
                 await self.ping()
         except asyncio.CancelledError:
             raise
-        except Exception as e:
+        except (OSError, websockets.WebSocketException) as e:
             # The reader loop notices the closed connection and reconnects;
             # nothing more to do here.
             logger.debug("Keep-alive stopped (%s)", e)
@@ -460,7 +463,7 @@ class TydomClient:
             logger.info("Disconnecting")
             try:
                 await connection.close()
-            except Exception as e:
+            except (OSError, websockets.WebSocketException) as e:
                 logger.debug("Error while closing the Tydom connection (%s)", e)
             logger.info("Disconnected")
 
@@ -491,7 +494,7 @@ class TydomClient:
     # Build the headers of Digest Authentication
     def build_digest_headers(self, challenge):
         digest_auth = HTTPDigestAuth(self.mac, self.password)
-        chal = dict()
+        chal = {}
         chal["nonce"] = challenge["nonce"]
         chal["realm"] = challenge["realm"]
         chal["qop"] = challenge.get("qop", "auth")
@@ -502,9 +505,7 @@ class TydomClient:
         digest_auth._thread_local.nonce_count = 0
         return digest_auth.build_digest_header(
             "GET",
-            "https://{host}:443/mediation/client?mac={mac}&appli=1".format(
-                host=self.host, mac=self.mac
-            ),
+            f"https://{self.host}:443/mediation/client?mac={self.mac}&appli=1",
         )
 
     async def notify_alive(self, msg="OK"):
@@ -628,7 +629,6 @@ class TydomClient:
 
         if self.alarm_pin is None:
             logger.warning("Tydom alarm pin is not set!")
-            pass
         try:
             if value == "ACK":
                 cmd = "ackEventCmd"
@@ -652,9 +652,7 @@ class TydomClient:
 
             str_request = (
                 self.cmd_prefix
-                + "PUT /devices/{device}/endpoints/{alarm}/cdata?name={cmd} HTTP/1.1\r\nContent-Length: ".format(
-                    device=str(device_id), alarm=str(alarm_id), cmd=str(cmd)
-                )
+                + f"PUT /devices/{device_id!s}/endpoints/{alarm_id!s}/cdata?name={cmd!s} HTTP/1.1\r\nContent-Length: "
                 + str(len(body))
                 + "\r\nContent-Type: application/json; charset=UTF-8\r\nTransac-Id: 0\r\n\r\n"
                 + body
@@ -665,13 +663,10 @@ class TydomClient:
             # The body carries the alarm PIN: never log it.
             logger.debug("Sending message to tydom (PUT cdata %s)", cmd)
 
-            try:
-                await self.send_bytes(a_bytes, f"alarm command {cmd}")
-                return 0
-            except BaseException:
-                logger.error("put_alarm_cdata ERROR !", exc_info=True)
-        except BaseException:
-            logger.error("put_alarm_cdata ERROR !", exc_info=True)
+            await self.send_bytes(a_bytes, f"alarm command {cmd}")
+            return 0
+        except Exception:
+            logger.exception("put_alarm_cdata ERROR !")
 
     # Get some information on Tydom
     async def get_info(self):
@@ -808,7 +803,6 @@ class TydomClient:
         if name is None:
             return self.in_memory[id]
         else:
-            if id in self.in_memory:
-                if name in self.in_memory[id]:
-                    return self.in_memory[id][name]
+            if id in self.in_memory and name in self.in_memory[id]:
+                return self.in_memory[id][name]
             return None

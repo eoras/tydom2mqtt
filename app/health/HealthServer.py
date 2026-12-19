@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-from typing import Optional
 
 from .HealthState import HealthState
 
@@ -14,7 +13,7 @@ class HealthServer:
     def __init__(self, port: int = 8080):
         self.port = port
         self.health_state = HealthState()
-        self._server: Optional[asyncio.AbstractServer] = None
+        self._server: asyncio.AbstractServer | None = None
 
     async def handle_client(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
@@ -48,16 +47,17 @@ class HealthServer:
             else:
                 await self._send_not_found(writer)
 
-        except asyncio.TimeoutError:
+        except TimeoutError:
             logger.debug("Health server request timeout")
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - one bad request must not stop the server
             logger.debug("Health server error: %s", e)
         finally:
             try:
                 writer.close()
                 await writer.wait_closed()
-            except Exception:
-                pass
+            except OSError as e:
+                # The client may already have gone away; nothing to do.
+                logger.debug("Health server: error closing connection (%s)", e)
 
     async def _send_health_response(self, writer: asyncio.StreamWriter) -> None:
         """Send the health check response."""

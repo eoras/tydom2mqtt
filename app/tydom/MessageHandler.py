@@ -393,6 +393,12 @@ class MessageHandler:
         msg_type = None
         first = str(data[:40])
 
+        if isinstance(data, str) and data.strip() in ("[]", "{}"):
+            # The hub answers some requests (refresh, ping…) with an empty
+            # JSON document: nothing to process.
+            logger.debug("Empty message received (%s)", data.strip())
+            return
+
         if data != "":
             if "id_catalog" in data:
                 msg_type = "msg_config"

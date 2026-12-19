@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 import asyncio
 import logging.config
-import socket
-import sys
 import signal
 import websockets
 
 from configuration.Configuration import Configuration
 from mqtt.MqttClient import MqttClient
-from tydom.TydomClient import TydomClient
+from tydom.TydomClient import TydomClient, TydomConnectionError
 from tydom.MessageHandler import MessageHandler
 from health.HealthState import HealthState
 from health.HealthServer import HealthServer
@@ -51,60 +49,85 @@ if configuration.health_enabled:
     health_server = HealthServer(port=configuration.health_port)
 
 
-# Listen to tydom events.
+# Delay before reconnecting to Tydom, doubled after each failed attempt.
+# Reconnecting immediately after the hub closed a session tends to be refused
+# at the TLS handshake, so even the first retry waits a little.
+RECONNECT_DELAY_MIN = 5
+RECONNECT_DELAY_MAX = 120
+
+
+async def read_tydom_messages():
+    """Process incoming messages until the connection closes."""
+    while True:
+        try:
+            incoming_bytes_str = await asyncio.wait_for(
+                tydom_client.connection.recv(),
+                timeout=tydom_client.polling_interval,
+            )
+        except asyncio.TimeoutError:
+            # No message within the window: the task is still alive and
+            # listening. Refresh the heartbeat (liveness) without touching
+            # the message-freshness clock, then keep waiting.
+            health_state.update_task_heartbeat("listen_tydom")
+            continue
+
+        health_state.update_task_heartbeat("listen_tydom")
+        health_state.update_tydom_message_time()
+        try:
+            message_handler = MessageHandler(
+                incoming_bytes=incoming_bytes_str,
+                tydom_client=tydom_client,
+                mqtt_client=mqtt_client,
+            )
+            await message_handler.incoming_triage()
+        except Exception:
+            # One bad message must not tear down a healthy session.
+            logger.exception("Unable to handle message")
+
+
+# Listen to tydom events, reconnecting for as long as the process runs.
 async def listen_tydom():
+    delay = RECONNECT_DELAY_MIN
     while True:
         try:
             await tydom_client.connect()
             await tydom_client.setup()
-            while True:
-                try:
-                    try:
-                        incoming_bytes_str = await asyncio.wait_for(
-                            tydom_client.connection.recv(),
-                            timeout=tydom_client.polling_interval,
-                        )
-                    except asyncio.TimeoutError:
-                        # No message within the window: the task is still alive
-                        # and listening. Refresh the heartbeat (liveness) without
-                        # touching the message-freshness clock, then keep waiting.
-                        health_state.update_task_heartbeat("listen_tydom")
-                        continue
-                    health_state.update_task_heartbeat("listen_tydom")
-                    health_state.update_tydom_message_time()
-                    message_handler = MessageHandler(
-                        incoming_bytes=incoming_bytes_str,
-                        tydom_client=tydom_client,
-                        mqtt_client=mqtt_client,
-                    )
-                    await message_handler.incoming_triage()
-                except websockets.ConnectionClosed as e:
-                    logger.error("Websocket connection closed: %s", e)
-                    await tydom_client.disconnect()
-                    break
-                except Exception as e:
-                    logger.warning("Unable to handle message: %s", e)
-                    await tydom_client.disconnect()
+            delay = RECONNECT_DELAY_MIN
+            await read_tydom_messages()
+        except websockets.ConnectionClosed as e:
+            logger.warning("Tydom connection closed (%s)", e)
+        except (TydomConnectionError, OSError) as e:
+            logger.error("Tydom connection failed: %s", e)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Never let this task die: the process would keep running with
+            # nothing listening to Tydom any more.
+            logger.exception("Unexpected error in the Tydom connection")
 
-        except socket.gaierror as e:
-            logger.error("Socket error (%s)", e)
-            sys.exit(1)
-        except ConnectionRefusedError as e:
-            logger.error("Connection refused (%s)", e)
-            sys.exit(1)
+        await tydom_client.disconnect()
+        logger.info("Reconnecting to Tydom in %ss", delay)
+        await asyncio.sleep(delay)
+        delay = min(delay * 2, RECONNECT_DELAY_MAX)
 
 
 async def poll_device_tydom():
     while True:
+        await asyncio.sleep(tydom_client.polling_interval)
+        if tydom_client.connection is None:
+            # Reconnection in progress: listen_tydom() refreshes everything
+            # on its own once it is back.
+            health_state.update_task_heartbeat("poll_device_tydom")
+            continue
         try:
-            await asyncio.sleep(tydom_client.polling_interval)
             await tydom_client.post_refresh()
             # Heartbeat after a successful refresh so a hung post_refresh()
             # goes stale and is detected instead of looking alive for a cycle.
             health_state.update_task_heartbeat("poll_device_tydom")
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             logger.warning("poll_device_tydom error : %s", e)
-            break
 
 
 # Create tydom client

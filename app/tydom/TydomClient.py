@@ -30,6 +30,25 @@ logger = logging.getLogger(__name__)
 DEFAULT_PAIRING_TIMEOUT = 180
 PAIRING_RETRY_DELAY = 3
 
+# Since the December 2026 firmware, a local hub closes a websocket session
+# that carried no application request for 60 s (code 1000), even when the
+# protocol-level pings are answered. An application "GET /ping" resets that
+# timer; 30 s leaves a full interval of margin.
+LOCAL_KEEPALIVE_INTERVAL = 30
+
+# Timeout of the plain HTTPS request that fetches the digest challenge.
+HANDSHAKE_TIMEOUT = 15
+
+
+class TydomConnectionError(Exception):
+    """A connection attempt failed in a way that is worth retrying.
+
+    Network errors, TLS errors and a hub hanging up during the upgrade all
+    land here, so the caller can wait and try again instead of the whole
+    process exiting (or, worse, a background task dying silently while the
+    process keeps running).
+    """
+
 
 class TydomClient:
     def __init__(
@@ -54,6 +73,7 @@ class TydomClient:
         self.password_store = password_store
         self.pairing_timeout = int(pairing_timeout)
         self.connection = None
+        self.keepalive_task = None
         self.remote_mode = True
         self.ssl_context = None
         self.cmd_prefix = "\x02"
@@ -275,40 +295,19 @@ class TydomClient:
                 )
                 sys.exit(1)
 
-        http_headers = {
-            "Connection": "Upgrade",
-            "Upgrade": "websocket",
-            "Host": self.host + ":443",
-            "Accept": "*/*",
-            "Sec-WebSocket-Key": self.generate_random_key(),
-            "Sec-WebSocket-Version": "13",
-        }
-        conn = http.client.HTTPSConnection(self.host, 443, context=self.ssl_context)
-
-        # Get first handshake
-        conn.request(
-            "GET",
-            "/mediation/client?mac={}&appli=1".format(self.mac),
-            None,
-            http_headers,
-        )
-        res = conn.getresponse()
-        conn.close()
-
-        logger.debug("Response headers")
-        logger.debug(res.headers)
-
-        logger.debug("Response code")
-        logger.debug(res.getcode())
-
-        # Read response
-        logger.debug("response")
-        logger.debug(res.read())
-        res.read()
+        # The challenge request uses the blocking http.client: run it in a
+        # thread so a slow or unresponsive hub never freezes the event loop.
+        try:
+            www_authenticate = await asyncio.to_thread(self.fetch_challenge)
+        except (OSError, http.client.HTTPException) as e:
+            # ssl.SSLError (e.g. SSLEOFError when the hub drops the TLS
+            # handshake right after closing a session) is an OSError.
+            raise TydomConnectionError(
+                f"could not reach the Tydom hub at {self.host} ({e!r})"
+            ) from e
 
         # Get authentication
         websocket_headers = {}
-        www_authenticate = res.headers["WWW-Authenticate"]
         if www_authenticate is not None:
             # A gateway in its pairing window answers without challenging, so
             # only authenticate when we were actually challenged.
@@ -335,15 +334,15 @@ class TydomClient:
                 ssl=websocket_ssl_context,
                 ping_timeout=None,
             )
-            logger.info("Connected to tydom")
-            self.health_state.update_tydom_status(True)
-            return self.connection
-        except websockets.exceptions.InvalidStatusCode as e:
-            if e.status_code != 401:
-                logger.error(
-                    "Tydom rejected the websocket handshake (HTTP %s)", e.status_code
-                )
-                sys.exit(1)
+        except websockets.exceptions.InvalidStatus as e:
+            # The 401 branch below never ran with websockets >= 14 while this
+            # caught the legacy InvalidStatusCode, which that client no
+            # longer raises.
+            status_code = e.response.status_code
+            if status_code != 401:
+                raise TydomConnectionError(
+                    f"Tydom rejected the websocket handshake (HTTP {status_code})"
+                ) from e
 
             # The credentials were refused. On a local hub they may simply
             # have gone stale (hub reset, password changed), so forget them
@@ -372,15 +371,97 @@ class TydomClient:
                 "cloud API: they are two different secrets."
             )
             sys.exit(1)
+        except (OSError, asyncio.TimeoutError, websockets.WebSocketException) as e:
+            # Recent firmwares do not answer a refused digest with a second
+            # 401: they hang up, which surfaces here as "did not receive a
+            # valid HTTP response". The same happens when the hub is simply
+            # busy, so this is retried rather than treated as fatal.
+            raise TydomConnectionError(
+                "the Tydom hub closed the connection during the websocket "
+                f"upgrade ({e!r}). If this keeps happening, the local password "
+                "was most likely rejected"
+            ) from e
+
+        logger.info("Connected to tydom")
+        self.health_state.update_tydom_status(True)
+        self.start_keepalive()
+        return self.connection
+
+    def fetch_challenge(self):
+        """Ask the hub for its digest challenge (blocking, run in a thread).
+
+        Returns the WWW-Authenticate header, or None when the hub let us in
+        without challenging (pairing window open).
+        """
+        http_headers = {
+            "Connection": "Upgrade",
+            "Upgrade": "websocket",
+            "Host": self.host + ":443",
+            "Accept": "*/*",
+            "Sec-WebSocket-Key": self.generate_random_key(),
+            "Sec-WebSocket-Version": "13",
+        }
+        conn = http.client.HTTPSConnection(
+            self.host, 443, context=self.ssl_context, timeout=HANDSHAKE_TIMEOUT
+        )
+        try:
+            conn.request(
+                "GET",
+                "/mediation/client?mac={}&appli=1".format(self.mac),
+                None,
+                http_headers,
+            )
+            res = conn.getresponse()
+            logger.debug("Challenge response: HTTP %s", res.getcode())
+            logger.debug(res.headers)
+            res.read()
+            return res.headers["WWW-Authenticate"]
+        finally:
+            conn.close()
+
+    def start_keepalive(self):
+        """Keep a local session alive with an application-level ping.
+
+        Remote (cloud) sessions are not affected by the hub's idle timer and
+        keep relying on the websocket ping_timeout.
+        """
+        self.stop_keepalive()
+        if self.remote_mode:
+            return
+        self.keepalive_task = asyncio.create_task(self.keepalive())
+
+    def stop_keepalive(self):
+        if self.keepalive_task is not None:
+            if self.keepalive_task is not asyncio.current_task():
+                self.keepalive_task.cancel()
+            self.keepalive_task = None
+
+    async def keepalive(self):
+        connection = self.connection
+        try:
+            while self.connection is connection and connection is not None:
+                await asyncio.sleep(LOCAL_KEEPALIVE_INTERVAL)
+                if self.connection is not connection:
+                    return
+                await self.ping()
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
-            logger.error("Exception when trying to connect with websocket (%s)", e)
-            sys.exit(1)
+            # The reader loop notices the closed connection and reconnects;
+            # nothing more to do here.
+            logger.debug("Keep-alive stopped (%s)", e)
 
     async def disconnect(self):
-        if self.connection is not None:
+        self.stop_keepalive()
+        connection = self.connection
+        self.connection = None
+        self.health_state.update_tydom_status(False)
+        if connection is not None:
             logger.info("Disconnecting")
-            await self.connection.close()
-            self.health_state.update_tydom_status(False)
+            try:
+                await connection.close()
+            except Exception as e:
+                logger.debug("Error while closing the Tydom connection (%s)", e)
             logger.info("Disconnected")
 
     # Generate 16 bytes random key for Sec-WebSocket-Keyand convert it to
